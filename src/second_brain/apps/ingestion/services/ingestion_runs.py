@@ -1,13 +1,13 @@
-"""Worker-side ingestion orchestration; builds remain an explicit separate operation."""
+"""Run ingest jobs for selected files or a full batch, then triage pending chats."""
 
 from pathlib import Path
 
 from second_brain.apps.inference.errors import InferenceServerOfflineError
+from second_brain.apps.ingestion.services.batch_ingestion import ingest_pending_files
 from second_brain.apps.ingestion.services.file_imports import drop_path
 from second_brain.apps.ingestion.services.file_ingestion import ingest_file
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.ingestion.services.source_scanning import batch_scan
-from second_brain.apps.ingestion.services.source_staging import stage_watched_file
+from second_brain.apps.ingestion.services.source_staging import stage_source_copy
 from second_brain.apps.ingestion.services.triage.pipeline import triage_pending
 from second_brain.apps.jobs.outcomes import WAITING_FOR
 from second_brain.apps.jobs.services.job_progress import stop_requested
@@ -64,7 +64,7 @@ def run_ingestion(config: PipelineConfig, payload: dict) -> dict:
                             not path.exists() or hash_file(original) != entry.origin_sha256
                         ):
                             path = (
-                                stage_watched_file(
+                                stage_source_copy(
                                     original, entry.source_type, config, manifest, force=True
                                 )
                                 or path
@@ -78,7 +78,7 @@ def run_ingestion(config: PipelineConfig, payload: dict) -> dict:
                 if should_retry or manifest.needs_processing(path, config.raw_dir):
                     process(path)
         else:
-            batch_scan(
+            ingest_pending_files(
                 config,
                 manifest,
                 process,

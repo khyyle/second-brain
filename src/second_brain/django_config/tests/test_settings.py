@@ -34,7 +34,7 @@ print(json.dumps({
     'database_open': connection.connection is not None,
     'pipeline_loaded': any(name in sys.modules for name in (
         'second_brain.apps.compilation.services.compiler',
-        'second_brain.apps.ingestion.services.source_scanning',
+        'second_brain.apps.ingestion.services.batch_ingestion',
     )),
 }))
 """

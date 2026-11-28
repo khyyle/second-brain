@@ -1,4 +1,4 @@
-"""Copy watched inputs into the same managed queue as interactive drops."""
+"""Stage external files in drops/ and record which originals the copies came from."""
 
 from __future__ import annotations
 
@@ -45,7 +45,19 @@ def source_name(file_path: Path, config: PipelineConfig) -> str:
     return "documents"
 
 
-def stage_watched_file(
+def remove_drop_copy(file_path: Path, config: PipelineConfig) -> None:
+    """Remove a processed or duplicate copy; leave originals outside drops/ alone."""
+    try:
+        file_path.relative_to(config.drops_dir)
+    except ValueError:
+        return
+    try:
+        file_path.unlink()
+    except OSError as exc:
+        logger.warning("Could not remove drop copy %s: %s", file_path, exc)
+
+
+def stage_source_copy(
     origin: Path,
     name: str,
     config: PipelineConfig,
@@ -175,4 +187,4 @@ def stage_watched_folders(
                 continue
             if any(part.startswith(".") for part in origin.relative_to(source.path).parts):
                 continue
-            stage_watched_file(origin, name, config, manifest, retry_failed=retry_failed)
+            stage_source_copy(origin, name, config, manifest, retry_failed=retry_failed)

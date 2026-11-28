@@ -1,5 +1,8 @@
 """HTTP entry points for preferences and credentials."""
 
+import re
+from pathlib import Path
+
 from django.http import HttpRequest
 from django.views.decorators.cache import never_cache
 from ninja import Router, Status
@@ -16,8 +19,9 @@ from second_brain.apps.preferences.schemas import (
     WatchedFolder,
 )
 from second_brain.apps.preferences.services import catalog, user_settings
-from second_brain.apps.preferences.services import watched_folders as folders
 from second_brain.apps.preferences.services.agent_provider import model_selection, provider_auth
+from second_brain.django_config.errors import ServiceError
+from second_brain.django_config.paths import get_vault_paths
 from second_brain.django_config.schemas import ErrorResponse
 from second_brain.pipeline_config import Preferences
 
@@ -95,23 +99,19 @@ def patch_settings(request: HttpRequest, payload: SettingsUpdate) -> Preferences
     return user_settings.update_preferences(payload.model_dump(mode="json", exclude_unset=True))
 
 
+def _read_watched_folders() -> list[dict]:
+    return [
+        {"name": name, **source.model_dump(mode="json")}
+        for name, source in user_settings.get_preferences().sources.items()
+    ]
+
+
 @router.get(
     "/watched-folders", response={200: list[WatchedFolder], 400: ErrorResponse, 503: ErrorResponse}
 )
 def watched_folders(request: HttpRequest) -> list[dict]:
-    """List configured input folders and their enabled file types.
-
-    Parameters
-    ----------
-    request: HttpRequest
-        Incoming authenticated HTTP request.
-
-    Returns
-    -------
-    list[dict]
-        Named external source-folder definitions.
-    """
-    return folders.list_folders()
+    """List the external folders configured for automatic ingestion."""
+    return _read_watched_folders()
 
 
 @router.put(
@@ -121,21 +121,34 @@ def replace_watched_folders(
     request: HttpRequest,
     payload: list[WatchedFolder],
 ) -> list[dict]:
-    """Validate and replace the complete watched-folder configuration.
+    """Replace the named folders configured for automatic ingestion."""
+    sources = {}
+    seen_paths: set[Path] = set()
+    vault = get_vault_paths().data_dir
+    for folder in payload:
+        path = Path(folder.path).expanduser()
+        if not path.is_absolute():
+            raise ServiceError("Watched folders require absolute paths.")
+        path = path.resolve()
+        name = folder.name
+        if (
+            name in sources
+            or name in {"chatgpt", "documents"}
+            or not re.fullmatch(r"[\w-]+", name)
+        ):
+            raise ServiceError(
+                "Watched-folder names must be unique and cannot use built-in lanes."
+            )
+        if path in seen_paths or path.is_relative_to(vault):
+            raise ServiceError("Watched folders must be unique and outside the vault.")
+        sources[name] = {
+            **folder.model_dump(mode="json", exclude={"name", "path"}),
+            "path": str(path),
+        }
+        seen_paths.add(path)
 
-    Parameters
-    ----------
-    request: HttpRequest
-        Incoming authenticated HTTP request.
-    payload: list[WatchedFolder]
-        Complete set of watched folders to validate and save.
-
-    Returns
-    -------
-    list[dict]
-        Persisted watched-folder definitions.
-    """
-    return folders.replace_folders([item.model_dump(mode="json") for item in payload])
+    user_settings.update_preferences({"sources": sources})
+    return _read_watched_folders()
 
 
 # Wrap Ninja's HTTP response, including authentication, validation and helper errors.

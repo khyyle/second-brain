@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from second_brain.apps.ingestion.services import file_ingestion, source_scanning
+from second_brain.apps.ingestion.services import file_ingestion
+from second_brain.apps.ingestion.services.batch_ingestion import ingest_pending_files
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.ingestion.services.source_staging import stage_watched_folders
 from second_brain.file_hashing import hash_file
@@ -15,7 +16,7 @@ def _scan(config: PipelineConfig, manifest: Manifest) -> int:
     def process(path: Path, name: str) -> None:
         file_ingestion.ingest_file(path, config, manifest, source_type=name)
 
-    return source_scanning.batch_scan(config, manifest, process)
+    return ingest_pending_files(config, manifest, process)
 
 
 def _fail_scan(config: PipelineConfig, manifest: Manifest) -> int:
@@ -23,7 +24,7 @@ def _fail_scan(config: PipelineConfig, manifest: Manifest) -> int:
         manifest.mark_processing(path, name)
         manifest.mark_failed(path, "The parser is unavailable.")
 
-    return source_scanning.batch_scan(config, manifest, fail)
+    return ingest_pending_files(config, manifest, fail)
 
 
 def test_watched_files_are_all_copied_before_any_are_parsed(
@@ -43,7 +44,7 @@ def test_watched_files_are_all_copied_before_any_are_parsed(
         parsed.append(path)
         assert file_ingestion.ingest_file(path, watched_config, manifest, source_type=name)
 
-    assert source_scanning.batch_scan(watched_config, manifest, process) == 2
+    assert ingest_pending_files(watched_config, manifest, process) == 2
     assert all(original.read_text(encoding="utf-8") == original.name for original in originals)
     assert all(
         (watched_config.raw_dir / "research" / original.name).exists() for original in originals
@@ -207,7 +208,7 @@ def test_drops_only_parses_captured_files_without_scanning_watched_originals(
     new = watched / "new.md"
     new.write_text("not yet queued", encoding="utf-8")
 
-    count = source_scanning.batch_scan(
+    count = ingest_pending_files(
         watched_config,
         manifest,
         lambda path, name: file_ingestion.ingest_file(

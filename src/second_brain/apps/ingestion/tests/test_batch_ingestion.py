@@ -1,4 +1,4 @@
-"""Tests for how the batch scan treats files whose content is already ingested."""
+"""Batch ingestion skips redundant copies and unpacks chat exports before documents."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from second_brain.apps.ingestion.services import file_ingestion
+from second_brain.apps.ingestion.services.batch_ingestion import ingest_pending_files
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.ingestion.services.source_scanning import batch_scan
 from second_brain.apps.ingestion.services.triage.classification import TriageDecision, TriageResult
 from second_brain.pipeline_config import PipelineConfig, SourceConfig
 
@@ -48,7 +48,7 @@ def _record_ingested(
 
 def _scan(config: PipelineConfig, manifest: Manifest) -> list[Path]:
     processed: list[Path] = []
-    batch_scan(config, manifest, lambda path, _source: processed.append(path))
+    ingest_pending_files(config, manifest, lambda path, _source: processed.append(path))
     return processed
 
 
@@ -111,7 +111,7 @@ def test_all_exports_are_unpacked_before_documents_regardless_of_source_order(
         source.write_text(source.name, encoding="utf-8")
     processed: list[Path] = []
 
-    batch_scan(mixed, manifest, lambda path, _source: processed.append(path))
+    ingest_pending_files(mixed, manifest, lambda path, _source: processed.append(path))
 
     assert processed == sorted(exports) + [document]
 

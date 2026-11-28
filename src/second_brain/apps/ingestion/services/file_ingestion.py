@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.ingestion.services.source_staging import source_name
+from second_brain.apps.ingestion.services.source_staging import remove_drop_copy, source_name
 from second_brain.apps.jobs.outcomes import CRASH_REASON
 from second_brain.apps.library.services.source_files import checked_path
 from second_brain.errors import SecondBrainError
@@ -74,8 +74,6 @@ def ingest_file(
         logger.exception("Failed to ingest %s", file_path)
         manifest.mark_failed(file_path, CRASH_REASON)
         return False
-
-    from second_brain.apps.ingestion.services.source_scanning import remove_drop_copy
 
     remove_drop_copy(file_path, config)
     return True

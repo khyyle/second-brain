@@ -10,7 +10,7 @@ from django.db import transaction
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.ingestion.services.source_staging import (
     SUPPORTED_EXTENSIONS,
-    stage_watched_file,
+    stage_source_copy,
 )
 from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.services.job_queue import enqueue_job
@@ -144,7 +144,7 @@ def import_files(paths: list[str], source_type: str) -> ImportSubmission:
                 if source_type == "auto"
                 else source_type
             )
-            copy = stage_watched_file(path, lane, config, manifest)
+            copy = stage_source_copy(path, lane, config, manifest)
             if copy is not None:
                 staged.append(str(copy))
             record = Source.objects.filter(origin_path=str(path)).first()

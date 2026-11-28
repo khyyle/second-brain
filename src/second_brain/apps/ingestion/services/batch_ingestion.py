@@ -1,4 +1,4 @@
-"""Capture watched inputs and process pending copies in one ingestion pass."""
+"""Stage watched files and process pending copies in a batch ingest job."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.ingestion.services.source_staging import (
     SUPPORTED_EXTENSIONS,
+    remove_drop_copy,
     source_name,
     stage_watched_folders,
 )
@@ -43,34 +44,7 @@ def _is_drop_lane(path: Path, config: PipelineConfig) -> bool:
         return False
 
 
-def remove_drop_copy(file_path: Path, config: PipelineConfig) -> None:
-    """Delete an ingested or duplicate copy from the drops queue.
-
-    Only removes files inside the configured drops directory. Paths outside it,
-    including watched-folder originals, are left untouched.
-
-    Parameters
-    ----------
-    file_path: Path
-        File that was ingested or recognized as already ingested.
-    config: PipelineConfig
-        Application configuration, used for the `drops/` location.
-
-    Returns
-    -------
-    None
-    """
-    try:
-        file_path.relative_to(config.drops_dir)
-    except ValueError:
-        return
-    try:
-        file_path.unlink()
-    except OSError as exc:
-        logger.warning("Could not remove drop copy %s: %s", file_path, exc)
-
-
-def batch_scan(
+def ingest_pending_files(
     config: PipelineConfig,
     manifest: Manifest,
     process_callback: Callable[[Path, str], None],
@@ -78,7 +52,7 @@ def batch_scan(
     *,
     retry_failed: bool = False,
 ) -> int:
-    """Walk source directories and process new or changed files.
+    """Process pending copies in drops/, optionally collecting watched files first.
 
     Parameters
     ----------

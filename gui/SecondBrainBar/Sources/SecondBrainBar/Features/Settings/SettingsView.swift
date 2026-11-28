@@ -181,9 +181,8 @@ struct SettingsView: View {
     @ViewBuilder
     private var watchedFolders: some View {
         subhead("Watched folders",
-                help: "New and changed files are copied in and ingested automatically "
-                    + "while the backend is running. Originals stay in place. "
-                    + "Build the wiki manually when you are ready.")
+                help: "New or changed files in these folders will be  "
+                    + "ingested in the background while the app is running. ")
         if watched.isEmpty {
             Text("No watched folders.")
                 .font(Theme.Font.body(11))
