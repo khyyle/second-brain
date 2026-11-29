@@ -22,6 +22,8 @@ def test_concurrent_index_requests_enqueue_once(
     connection.ensure_connection()
     with closing(sqlite3.connect(path)) as target:
         connection.connection.backup(target)
+        # enable WAL mode before workers connect, just like the app does.
+        target.execute("PRAGMA journal_mode=WAL")
     monkeypatch.setitem(
         connections.databases, "default", {**connection.settings_dict, "NAME": path}
     )
