@@ -11,7 +11,6 @@ struct BuildTab: View {
     @State private var plan: ClusterPlan?
     @State private var overrides = ClusterOverrides.empty
     @State private var entries: [BuildLogEntry] = []
-    @State private var loaded = false
     @State private var savingOverrides = false
     @State private var groupingError: String?
     @EnvironmentObject private var store: PipelineStore
@@ -129,7 +128,7 @@ struct BuildTab: View {
     @ViewBuilder
     private var recentSection: some View {
         if entries.isEmpty {
-            EmptyListMessage(text: loaded ? "Nothing built yet." : nil)
+            EmptyListMessage(text: "Nothing built yet.")
         } else {
             PaginatedList(items: entries, expansionKey: "build.recent") { entry in
                 BuildRow(entry: entry, onOpen: { open(entry) })
@@ -142,7 +141,6 @@ struct BuildTab: View {
         plan = store.groupingPlan
         overrides = plan?.overrides ?? .empty
         entries = store.buildActions
-        loaded = store.hasState
     }
 
     private func isConversation(_ rel: String) -> Bool {

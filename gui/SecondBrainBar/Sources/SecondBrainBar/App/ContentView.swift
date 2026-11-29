@@ -164,16 +164,22 @@ struct ContentView: View {
     private var listArea: some View {
         ScrollView {
             VStack(spacing: 1) {
-                switch tab {
-                case .ingest:  IngestTab(config: config)
-                case .build:   BuildTab(
-                    config: config,
-                    onBuild: attemptBuild,
-                    canBuild: store.connected && !store.locked,
-                    onOpenSettings: openSettings
-                )
-                case .domains: DomainsTab(config: config)
-                case .overview: OverviewTab(config: config)
+                // Tabs need the first snapshot. Until it arrives there is only progress to
+                // show; if it can't, the list stays empty under the notice that says why.
+                if store.hasState {
+                    switch tab {
+                    case .ingest:  IngestTab(config: config)
+                    case .build:   BuildTab(
+                        config: config,
+                        onBuild: attemptBuild,
+                        canBuild: store.connected && !store.locked,
+                        onOpenSettings: openSettings
+                    )
+                    case .domains: DomainsTab(config: config)
+                    case .overview: OverviewTab(config: config)
+                    }
+                } else if store.awaitingFirstSnapshot {
+                    EmptyListMessage(text: nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -200,8 +206,9 @@ struct ContentView: View {
                 store.actionError = nil
             }
         } else if let error = store.connectionNotice {
-            NoticeBanner(headline: "Couldn't load the latest state", reason: error,
-                         onDismiss: store.dismissConnectionError)
+            // With nothing on screen there is no earlier state for "latest" to compare against.
+            NoticeBanner(headline: store.hasState ? "Couldn't load the latest state" : "Couldn't load the library",
+                         reason: error, onDismiss: store.dismissConnectionError)
         } else if let notice = currentNotice {
             RunOutcomeBanner(notice: notice, onDismiss: { store.dismiss(notice) })
         }

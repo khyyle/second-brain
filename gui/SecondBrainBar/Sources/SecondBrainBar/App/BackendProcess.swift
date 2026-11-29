@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Connects to a development server, or owns one backend process for this app's lifetime.
@@ -32,7 +33,16 @@ final class BackendProcess {
         output = try FileHandle(forWritingTo: logs)
         child.standardOutput = output
         child.standardError = output
-        try child.run()
+        do { try child.run() }
+        catch {
+            // Process.run can call non-executable files "missing". Check the target, following symlinks.
+            if access(launcher.path, F_OK) == -1, errno == ENOENT {
+                throw BackendError(message: "The backend is missing. Quit Second Brain and reinstall it.")
+            }
+            let reason = FileManager.default.isExecutableFile(atPath: launcher.path)
+                ? error.localizedDescription : "The backend file isn't executable."
+            throw BackendError(message: "Couldn't launch the backend: \(reason)")
+        }
         process = child
         for _ in 0..<150 {
             if (try? await client.send("/jobs", query: ["limit": "1"])) != nil {
@@ -42,7 +52,8 @@ final class BackendProcess {
             if !child.isRunning { break }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
-        throw BackendError(message: "The backend did not become ready. See \(logs.path).")
+        // Nothing retries a failed launch, so the message has to say how to.
+        throw BackendError(message: "Backend unavailable. Try quitting and reopening Second Brain. Log: \(logs.path)")
     }
 
     func stop() {

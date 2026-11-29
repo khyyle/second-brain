@@ -26,14 +26,18 @@ final class PipelineStore: ObservableObject {
     @Published private var removingSources: Set<String> = []
     @Published private var dismissedRuns: [String: String]
     let api: BackendClient
+    private let backendStartup: Task<Void, Error>?
     private var updates: Task<Void, Never>?
     private var refreshing = false
     private var startingBuild = false
     private var buildModelsProvider = "" // The provider `buildModels` was read for.
     private static let dismissedKey = "dismissedJobOutcomes"
 
-    init(config: AppConfig, api: BackendClient? = nil) {
+    /// - Parameter backendStartup: The app's launch of its own backend, when it makes one.
+    ///   The panel can open before that settles.
+    init(config: AppConfig, api: BackendClient? = nil, backendStartup: Task<Void, Error>? = nil) {
         self.api = api ?? BackendClient(config: config)
+        self.backendStartup = backendStartup
         dismissedRuns = UserDefaults.standard.dictionary(forKey: Self.dismissedKey) as? [String: String] ?? [:]
     }
 
@@ -43,7 +47,15 @@ final class PipelineStore: ObservableObject {
         if !visible { updates?.cancel(); updates = nil; return }
         guard updates == nil else { return }
         let api = self.api
+        let backendStartup = self.backendStartup
         updates = Task { [weak self] in
+            // Asking before the backend listens would report a refused connection as a failure.
+            do { _ = try await backendStartup?.value }
+            catch {
+                // Preserve the startup failure rather than replacing it with a snapshot-request error.
+                self?.connectionFailed(error)
+                return
+            }
             var retrySeconds: UInt64 = 1
             while !Task.isCancelled {
                 do {
@@ -53,9 +65,7 @@ final class PipelineStore: ObservableObject {
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    self?.connected = false
-                    self?.inferenceStatus = nil
-                    self?.connectionError = error.localizedDescription
+                    self?.connectionFailed(error)
                 }
                 do { try await Task.sleep(nanoseconds: retrySeconds * 1_000_000_000) }
                 catch { return }
@@ -78,6 +88,9 @@ final class PipelineStore: ObservableObject {
     var stateStamp: String { state?.generatedAt ?? "" }
     var stale: Bool { state?.stale ?? false }
     var hasState: Bool { state != nil }
+    /// No snapshot has arrived and nothing has failed. Every tab lists what a snapshot
+    /// holds, so an empty list shown now would claim something not yet known.
+    var awaitingFirstSnapshot: Bool { state == nil && connectionError == nil }
     var buildingSources: Set<String> { Set(buildProgress?.currentSources ?? []) }
     var buildProgress: PipelineStatus? { isCompiling ? buildStatus : nil }
     var triageProgress: PipelineStatus? { ingestStatus?.phase == "triage" ? ingestStatus : nil }
@@ -96,19 +109,19 @@ final class PipelineStore: ObservableObject {
     func ingestFailureReason(for path: String) -> String? { state?.ingestFailures[path] }
     func isRemoving(_ path: String) -> Bool { removingSources.contains(path) }
 
-    func refresh() { Task { await refreshNow() } }
-
     func refreshNow() async {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
-        do {
-            apply(try await api.request("/desktop-state"))
-        } catch {
-            connected = false
-            inferenceStatus = nil
-            connectionError = error.localizedDescription
-        }
+        do { apply(try await api.request("/desktop-state")) }
+        catch { connectionFailed(error) }
+    }
+
+    /// The last snapshot stays on screen; only what it can no longer vouch for is cleared.
+    private func connectionFailed(_ error: Error) {
+        connected = false
+        inferenceStatus = nil
+        connectionError = error.localizedDescription
     }
 
     private func apply(_ snapshot: DesktopSnapshot) {

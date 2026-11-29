@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Footer left slot: live pipeline status when a run is active, otherwise
-/// the vault metrics. A build's line carries its Stop, so the control sits with
-/// the progress it ends and is in reach from every tab.
+/// the vault metrics once a snapshot has reported them. A build's line carries
+/// its Stop, so the control sits with the progress it ends and is in reach from
+/// every tab.
 struct FooterStatus: View {
     @EnvironmentObject private var store: PipelineStore
 
@@ -34,7 +35,7 @@ struct FooterStatus: View {
                         }
                     }
                 }
-            } else {
+            } else if store.hasState {
                 Text("\(store.stagedForBuild.count) staged · \(store.builtCount) built")
                     .font(Theme.Font.meta(10.5))
                     .foregroundStyle(Theme.Colors.textTertiary)

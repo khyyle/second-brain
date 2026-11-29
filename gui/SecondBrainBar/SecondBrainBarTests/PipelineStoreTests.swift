@@ -2,6 +2,56 @@ import XCTest
 @testable import SecondBrainBar
 
 final class PipelineStoreTests: XCTestCase {
+    /// A vault no backend has started for: any request fails before reaching the network.
+    private var unstartedVault: AppConfig {
+        AppConfig(vaultRoot: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+    }
+
+    @MainActor
+    func testPanelLoadsQuietlyWhileItsBackendStartsThenReportsAFailedLoad() async throws {
+        let (startupFinished, finishStartup) = AsyncStream<Void>.makeStream()
+        let startup = Task<Void, Error> { for await _ in startupFinished { return } }
+        let store = PipelineStore(config: unstartedVault, backendStartup: startup)
+        var starting = true
+        let earlyFailure = expectation(description: "No failure while the backend starts")
+        earlyFailure.isInverted = true
+        let failed = expectation(description: "A failed load after startup is reported")
+        let observation = store.$connectionError.compactMap { $0 }.first().sink { _ in
+            (starting ? earlyFailure : failed).fulfill()
+        }
+        defer { observation.cancel() }
+
+        store.setWindowVisible(true)
+        defer { store.setWindowVisible(false) }
+        await fulfillment(of: [earlyFailure], timeout: 0.3)
+        XCTAssertTrue(store.awaitingFirstSnapshot)
+        XCTAssertNil(store.connectionNotice)
+
+        starting = false
+        finishStartup.yield()
+        await fulfillment(of: [failed], timeout: 2)
+        XCTAssertFalse(store.awaitingFirstSnapshot)
+        XCTAssertEqual(store.connectionNotice, "The local backend hasn't started for this vault yet.")
+    }
+
+    @MainActor
+    func testFailedBackendLaunchEndsLoadingWithItsReason() async throws {
+        let reason = "Backend unavailable. Try quitting and reopening Second Brain. Log: backend.log"
+        let startup = Task<Void, Error> { throw BackendError(message: reason) }
+        let store = PipelineStore(config: unstartedVault, backendStartup: startup)
+        XCTAssertTrue(store.awaitingFirstSnapshot)
+        let failed = expectation(description: "Launch failure reported")
+        let observation = store.$connectionError.compactMap { $0 }.first().sink { _ in failed.fulfill() }
+        defer { observation.cancel() }
+
+        store.setWindowVisible(true)
+        defer { store.setWindowVisible(false) }
+        await fulfillment(of: [failed], timeout: 2)
+        XCTAssertFalse(store.awaitingFirstSnapshot)
+        XCTAssertFalse(store.hasState)
+        XCTAssertEqual(store.connectionNotice, reason)
+    }
+
     @MainActor
     func testInferenceProgressAndFailuresFollowSnapshotsAndClearOnDisconnect() async throws {
         var phase = "downloading"

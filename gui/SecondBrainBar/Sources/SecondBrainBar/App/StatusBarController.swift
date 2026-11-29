@@ -10,6 +10,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var store: PipelineStore?
     private lazy var intake = DropIntake(config: config)
     private let backend = BackendProcess()
+    private var backendStartup: Task<Void, Error>?
     private var quitDeadline: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -26,10 +27,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
 
         installMainMenu()
 
-        Task {
-            do { try await backend.connectOrStart(config: config); store?.refresh() }
-            catch { store?.actionError = error.localizedDescription }
-        }
+        // The panel opens before this settles. Its store waits here, then loads or reports why not.
+        backendStartup = Task { try await backend.connectOrStart(config: config) }
 
         // Opening the app surfaces the window straight away; the status item
         // is the way back to it after that. Deferred briefly so the status
@@ -200,7 +199,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     private func makePanel() -> NSPanel {
-        let store = PipelineStore(config: config)
+        let store = PipelineStore(config: config, backendStartup: backendStartup)
         self.store = store
         let hosting = NSHostingView(
             rootView: ContentView(config: config)

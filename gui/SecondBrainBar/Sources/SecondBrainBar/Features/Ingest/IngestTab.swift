@@ -9,7 +9,6 @@ struct IngestTab: View {
     @State private var review: [TriageRow] = []
     @State private var skipped: [TriageRow] = []
     @State private var rows = IngestRows()
-    @State private var loaded = false
     @EnvironmentObject private var store: PipelineStore
     @EnvironmentObject private var intake: DropIntake
 
@@ -50,7 +49,7 @@ struct IngestTab: View {
 
             SectionHeader(title: "In progress")
             if active.isEmpty {
-                EmptyListMessage(text: loaded ? "Nothing ingesting. Drop a file above." : nil)
+                EmptyListMessage(text: "Nothing ingesting. Drop a file above.")
             } else {
                 PaginatedList(items: active, expansionKey: "ingest.active") { item in
                     Group {
@@ -133,7 +132,6 @@ struct IngestTab: View {
                 outcome: { item in outcome(of: item) }
             )
         }
-        loaded = true
     }
 
     /// A chat being triaged is keyed by its raw path; a dropped file by its

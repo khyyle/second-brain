@@ -5,6 +5,57 @@ import XCTest
 
 @MainActor
 final class BackendProcessTests: XCTestCase {
+    func testMissingBackendSaysHowToReinstallIt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let missing = directory.appending(path: "backend/bin/python")
+        let link = directory.appending(path: "python-link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: missing)
+        for launcher in [missing, link] {
+            let backend = BackendProcess(launcher: launcher)
+            do {
+                try await backend.connectOrStart(config: AppConfig(vaultRoot: directory))
+                XCTFail("A missing backend must not report ready.")
+            } catch let error as BackendError {
+                XCTAssertEqual(error.message, "The backend is missing. Quit Second Brain and reinstall it.")
+            }
+        }
+    }
+
+    func testNonExecutableBackendDoesNotPrescribeReinstallation() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let launcher = directory.appending(path: "backend.sh")
+        try "#!/bin/sh\nexit 0\n".write(to: launcher, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: launcher.path)
+        let backend = BackendProcess(launcher: launcher)
+        do {
+            try await backend.connectOrStart(config: AppConfig(vaultRoot: directory))
+            XCTFail("A non-executable backend must not report ready.")
+        } catch let error as BackendError {
+            XCTAssertEqual(error.message, "Couldn't launch the backend: The backend file isn't executable.")
+        }
+    }
+
+    func testBackendExitReportsUnavailableWithRecoveryAndLog() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let backend = BackendProcess(launcher: URL(fileURLWithPath: "/usr/bin/false"))
+        do {
+            try await backend.connectOrStart(config: AppConfig(vaultRoot: directory))
+            XCTFail("An exited backend must not report ready.")
+        } catch let error as BackendError {
+            let prefix = "Backend unavailable. Try quitting and reopening Second Brain. Log: "
+            XCTAssertTrue(error.message.hasPrefix(prefix), error.message)
+            if error.message.hasPrefix(prefix) {
+                let logPath = String(error.message.dropFirst(prefix.count))
+                XCTAssertTrue(FileManager.default.fileExists(atPath: logPath))
+                try FileManager.default.removeItem(atPath: logPath)
+            }
+        }
+    }
+
     func testCancelledStartupStopsItsChild() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

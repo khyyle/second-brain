@@ -65,5 +65,6 @@ struct NoticeBanner: View {
             .font(Theme.Font.body(10.5))
             .foregroundStyle(Theme.Colors.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled) // A reason can name a log path worth copying.
     }
 }
