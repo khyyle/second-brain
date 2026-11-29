@@ -15,7 +15,8 @@ from second_brain.apps.preferences.schemas import (
     LoginRequest,
     LoginStarted,
     ModelChoiceResponse,
-    SettingsUpdate,
+    SettingsOut,
+    SettingsPatchIn,
     WatchedFolder,
 )
 from second_brain.apps.preferences.services import catalog, user_settings
@@ -62,7 +63,7 @@ async def list_provider_models(
     return await model_selection.list_models(provider_id)
 
 
-@router.get("/settings", response={200: Preferences, 400: ErrorResponse, 503: ErrorResponse})
+@router.get("/settings", response={200: SettingsOut, 400: ErrorResponse, 503: ErrorResponse})
 def read_settings(request: HttpRequest) -> Preferences:
     """Read the validated preferences for the active vault.
 
@@ -79,15 +80,15 @@ def read_settings(request: HttpRequest) -> Preferences:
     return user_settings.get_preferences()
 
 
-@router.patch("/settings", response={200: Preferences, 400: ErrorResponse, 503: ErrorResponse})
-def patch_settings(request: HttpRequest, payload: SettingsUpdate) -> Preferences:
+@router.patch("/settings", response={200: SettingsOut, 400: ErrorResponse, 503: ErrorResponse})
+def patch_settings(request: HttpRequest, payload: SettingsPatchIn) -> Preferences:
     """Merge supplied preferences and atomically save the validated result.
 
     Parameters
     ----------
     request: HttpRequest
         Incoming authenticated HTTP request.
-    payload: SettingsUpdate
+    payload: SettingsPatchIn
         Preference fields to update. Nested fields merge; the sources map replaces all
         watched folders.
 
@@ -96,7 +97,7 @@ def patch_settings(request: HttpRequest, payload: SettingsUpdate) -> Preferences
     Preferences
         Complete validated preferences after saving the changes.
     """
-    return user_settings.update_preferences(payload.model_dump(mode="json", exclude_unset=True))
+    return user_settings.update_preferences(payload.changes())
 
 
 def _read_watched_folders() -> list[dict]:

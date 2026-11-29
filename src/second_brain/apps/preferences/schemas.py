@@ -7,6 +7,7 @@ from pydantic import ConfigDict, Field, SecretStr
 
 from second_brain.pipeline_config import (
     ClusteringConfig,
+    CompilationConfig,
     ModelID,
     ParsingConfig,
     ProviderID,
@@ -27,13 +28,36 @@ class CompilationUpdate(Schema):
     explore_tools: bool | None = None
 
 
-class SettingsUpdate(Schema):
+class SettingsPatchIn(Schema):
     model_config = ConfigDict(extra="forbid")
     sources: dict[str, SourceConfig] | None = None
     parsing: ParsingConfig | None = None
     compilation: CompilationUpdate | None = None
     clustering: ClusteringConfig | None = None
     triage: TriageConfig | None = None
+
+    def changes(self) -> dict[str, object]:
+        """Pass only explicitly supplied fields to the preferences service."""
+        return self.model_dump(mode="json", exclude_unset=True)
+
+
+class SourceSettingsOut(Schema):
+    path: str
+    enabled: bool
+    file_types: list[str]
+    force_parse_lane: str | None
+
+    @staticmethod
+    def resolve_path(source: SourceConfig) -> str:
+        return str(source.path)
+
+
+class SettingsOut(Schema):
+    sources: dict[str, SourceSettingsOut]
+    parsing: ParsingConfig
+    compilation: CompilationConfig
+    clustering: ClusteringConfig
+    triage: TriageConfig
 
 
 class WatchedFolder(Schema):

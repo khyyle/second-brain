@@ -125,7 +125,6 @@ def get_pipeline_config(preferences: dict | None = None) -> PipelineConfig:
     -------
     PipelineConfig
         Internal context. data_dir always comes from Django settings, never YAML.
-        HTTP settings responses use Preferences, which has no data_dir field.
     """
     snapshot = (
         get_preferences() if preferences is None else Preferences.model_validate(preferences)
