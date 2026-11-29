@@ -69,11 +69,14 @@ struct ContentView: View {
     private var main: some View {
         VStack(alignment: .leading, spacing: 10) {
             tabBar
-            if tab == .ingest {
-                BinDropZone(bin: .inbox)
-                    .transition(.opacity)
+            VStack(spacing: 10) {
+                if tab == .ingest {
+                    BinDropZone(bin: .inbox)
+                        .transition(.opacity)
+                }
+                listArea
             }
-            listArea
+            .overlay(alignment: .top) { panelNotice.padding(6) }
             footer
         }
         .padding(14)
@@ -185,7 +188,6 @@ struct ContentView: View {
             RoundedRectangle(cornerRadius: Theme.Metric.corner, style: .continuous)
                 .strokeBorder(Theme.Colors.stroke, lineWidth: 1)
         )
-        .overlay(alignment: .bottom) { panelNotice.padding(6) }
         .overlay { windowDropTarget }
     }
 
