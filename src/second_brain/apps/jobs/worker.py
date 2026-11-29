@@ -118,6 +118,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lane", choices=["ingest", "build"])
     args = parser.parse_args()
+    if args.lane == "ingest":
+        from tqdm import tqdm
+
+        # PDF model progress is local to this worker. A process lock leaks a named
+        # semaphore if the supervisor has to kill a parser at the shutdown deadline.
+        tqdm.set_lock(threading.RLock())
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "second_brain.django_config.settings.runtime")
     django.setup()
     from second_brain.apps.jobs.services import job_progress, job_queue

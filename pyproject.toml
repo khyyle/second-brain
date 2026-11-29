@@ -18,6 +18,7 @@ dependencies = [
     "pymupdf",
     # PDF parsing (local)
     "docling",
+    "tqdm",
     "chandra-ocr[hf]",
     # Chandra runs on MLX (Apple Silicon); the engine for the local OCR lane.
     "mlx-vlm; sys_platform == 'darwin' and platform_machine == 'arm64'",

@@ -3338,6 +3338,7 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "sqlite-vec" },
     { name = "tomlkit" },
+    { name = "tqdm" },
     { name = "uvicorn" },
     { name = "watchdog" },
 ]
@@ -3370,6 +3371,7 @@ requires-dist = [
     { name = "scikit-learn", specifier = ">=1.9.0" },
     { name = "sqlite-vec" },
     { name = "tomlkit" },
+    { name = "tqdm" },
     { name = "uvicorn", specifier = ">=0.35,<1" },
     { name = "watchdog" },
 ]
