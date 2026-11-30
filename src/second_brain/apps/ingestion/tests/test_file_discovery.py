@@ -5,6 +5,7 @@ from pathlib import Path
 
 from second_brain.apps.ingestion.services.file_ingestion import process_next_file
 from second_brain.apps.ingestion.services.source_watching import SourceWatcher
+from second_brain.apps.library.models import Source
 
 
 def test_duplicate_content_keeps_its_origin_and_consumes_redundant_copies(
@@ -40,7 +41,7 @@ def test_identical_bytes_with_only_a_failed_row_are_not_duplicates(config, manif
     watcher = SourceWatcher()
     watcher.scan(config)
     watcher.scan(config)
-    manifest.mark_failed(failed, "unavailable")
+    Source.objects.filter(pk=str(failed)).update(status="failed", error="unavailable")
     assert process_next_file(config)
     assert manifest.get_entry(good).status == "complete"
     assert "same bytes" in (config.raw_dir / "documents/second.md").read_text()

@@ -45,7 +45,9 @@ def test_completed_job_cleans_only_unchanged_curation(
     if change == "ingestion_active":
         drop = config.drops_dir / "chatgpt" / "archive.json"
         drop.write_text("[]")
-        Manifest().mark_processing(drop, "chatgpt")
+        row = Manifest().record_pending(drop, "chatgpt")
+        row.status = "processing"
+        row.save(update_fields=["status"])
     run_attempt(claim_next_job())
 
     job = Job.objects.get(pk=response.json()["id"])

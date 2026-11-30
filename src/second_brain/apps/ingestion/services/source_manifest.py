@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,8 +13,6 @@ from second_brain.apps.ingestion.models import PageCache
 from second_brain.apps.ingestion.services.triage.skipped import SKIPPED_DIRNAME
 from second_brain.apps.library.models import Source
 from second_brain.file_hashing import hash_file
-
-logger = logging.getLogger(__name__)
 
 
 def raw_output_exists(raw_dir: Path, raw_output: str | None) -> bool:
@@ -71,98 +68,6 @@ class Manifest:
     No database path is accepted: the launcher's settings select the one vault.
     Multi-row transitions use short transactions; parsing runs outside them.
     """
-
-    def mark_processing(self, file_path: Path, source_type: str) -> None:
-        """Record that a file is being processed (upsert on file_path).
-
-        Uses INSERT ... ON CONFLICT to atomically handle both first-time
-        ingestion and re-processing of changed or failed files.
-
-        Parameters
-        ----------
-        file_path: Path
-            File being processed.
-        source_type: str
-            Label for the source (e.g., `"goodnotes"`).
-
-        Returns
-        -------
-        None
-        """
-        sha = hash_file(file_path)
-        now = timezone.now()
-        Source.objects.update_or_create(
-            pk=str(file_path),
-            defaults={
-                "sha256": sha,
-                "source_type": source_type,
-                "status": "processing",
-                "error": None,
-                "updated_at": now,
-            },
-            create_defaults={
-                "sha256": sha,
-                "source_type": source_type,
-                "status": "processing",
-                "ingested_at": now,
-                "updated_at": now,
-            },
-        )
-
-    def mark_complete(
-        self,
-        file_path: Path,
-        parse_lane: str | None = None,
-        raw_output: str | None = None,
-        content_hash: str | None = None,
-    ) -> None:
-        """Mark a file as successfully ingested and record its output.
-
-        Parameters
-        ----------
-        file_path: Path
-            File that was ingested.
-        parse_lane: str | None
-            Parser lane used (e.g., `"docling"`).
-        raw_output: str | None
-            Path to the raw markdown output file.
-        content_hash: str | None
-            SHA-256 of the assembled Markdown, recorded separately from the original
-            file hash to identify unchanged parsed content.
-
-        Returns
-        -------
-        None
-        """
-        values = {
-            "status": "complete",
-            "parse_lane": parse_lane,
-            "raw_output": raw_output,
-            "updated_at": timezone.now(),
-        }
-        if content_hash is not None:
-            values["content_hash"] = content_hash
-        Source.objects.filter(pk=str(file_path)).update(**values)
-
-    def mark_failed(self, file_path: Path, error: str | None = None) -> None:
-        """Record a failure that waits for a retry or changed file content.
-
-        Parameters
-        ----------
-        file_path: Path
-            File that failed processing.
-        error: str | None
-            One-sentence reason shown to the user, or None if unknown.
-
-        Returns
-        -------
-        None
-        """
-        Source.objects.filter(pk=str(file_path)).update(
-            status="failed", error=error, updated_at=timezone.now()
-        )
-        if error:
-            logger.error("Ingestion failed for %s: %s", file_path, error)
 
     def get_ingest_failures(self) -> dict[str, str]:
         """Return each failed file that has a recorded reason.

@@ -19,7 +19,7 @@ def test_discover_changed_drops_without_retrying_unchanged_failures(config, mani
     assert not Source.objects.exists()
     watcher.scan(config)
     assert manifest.get_entry(path).sha256 == hash_file(path)
-    manifest.mark_failed(path, "parser unavailable")
+    Source.objects.filter(pk=str(path)).update(status="failed", error="parser unavailable")
     restarted = SourceWatcher()
     restarted.scan(config)
     restarted.scan(config)

@@ -7,6 +7,7 @@ import pytest
 from second_brain.apps.ingestion.services.file_ingestion import process_next_file
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.ingestion.services.source_watching import SourceWatcher
+from second_brain.apps.library.models import Source
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
@@ -57,7 +58,7 @@ def test_retry_uses_repaired_bytes_and_preserves_origin_and_lane(
     original.write_text("first version")
     _discover(watched_config)
     copy = Path(manifest.get_origin_copy(original).file_path)
-    manifest.mark_failed(copy, "unavailable")
+    Source.objects.filter(pk=str(copy)).update(status="failed", error="unavailable")
     if repair == "missing-copy":
         copy.unlink()
     else:
@@ -83,8 +84,8 @@ def test_changed_legacy_original_keeps_its_existing_output_name(watched_config, 
     raw = watched_config.raw_dir / "research/notes.md"
     raw.parent.mkdir()
     raw.write_text("old output")
-    manifest.mark_processing(original, "research")
-    manifest.mark_complete(original, raw_output="research/notes.md")
+    legacy = manifest.record_pending(original, "research")
+    Source.objects.filter(pk=legacy.pk).update(status="complete", raw_output="research/notes.md")
     _discover(watched_config)
     assert not process_next_file(watched_config)
     original.write_text("new content")
