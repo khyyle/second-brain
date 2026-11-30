@@ -70,16 +70,17 @@ enum APIFixtures {
     static let timestamp = "2026-10-23T12:00:00.000000Z"
     static func job(id: String = "build-1", kind: String = "build", status: String = "running",
                     result: [String: Any] = [:], error: String = "") -> [String: Any] {
-        ["id": id, "kind": kind, "lane": kind == "ingest" ? "ingest" : "build", "status": status,
+        ["id": id, "kind": kind, "status": status,
          "error": error, "result": result, "cancel_requested": false, "created_at": timestamp,
-         "started_at": timestamp, "finished_at": status == "running" ? NSNull() : timestamp as Any,
-         "heartbeat_at": timestamp]
+         "started_at": status == "queued" ? NSNull() : timestamp as Any,
+         "finished_at": ["queued", "running"].contains(status) ? NSNull() : timestamp as Any]
     }
     static func state(staged: [String] = []) -> [String: Any] {
         ["staged": staged.map { ["rel": $0] }, "built_count": 2, "estimated_cost_usd": NSNull(), "stale": false,
-         "needs_review": 0, "skipped": 0, "ingest_failures": [:], "generated_at": timestamp, "pending_triage": []]
+         "needs_review": 0, "skipped": 0, "generated_at": timestamp, "pending_triage": []]
     }
-    static func importFile(path: String = "/vault/drops/documents/a.md", status: String = "pending") -> [String: Any] {
-        ["file_path": path, "status": status, "updated_at": timestamp, "error": NSNull()]
+    static func importFile(path: String = "/vault/drops/documents/a.md", status: String = "pending",
+                           error: String? = nil) -> [String: Any] {
+        ["file_path": path, "status": status, "updated_at": timestamp, "error": error as Any]
     }
 }

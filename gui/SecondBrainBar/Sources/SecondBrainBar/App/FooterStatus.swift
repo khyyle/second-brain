@@ -1,49 +1,50 @@
 import SwiftUI
 
-/// Footer left slot: live pipeline status when a run is active, otherwise
-/// the vault metrics once a snapshot has reported them. A build's line carries
-/// its Stop, so the control sits with the progress it ends and is in reach from
-/// every tab.
+/// Parse, triage, and build can be active together. Only the build has a Stop button.
 struct FooterStatus: View {
     @EnvironmentObject private var store: PipelineStore
 
     var body: some View {
-        Group {
-            if store.isActive {
+        let parse = store.parseDetail
+        let chat = store.triageStatus?.current_source
+        VStack(alignment: .leading, spacing: 2) {
+            if let parse {
+                Label(parse, systemImage: "doc.text")
+                    .help(parse)
+            }
+            if let chat {
+                Label("Triaging \((chat as NSString).lastPathComponent)", systemImage: "text.magnifyingglass")
+                    .help(chat)
+            }
+            if let build = store.buildStatus {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach([store.ingestStatus, store.buildStatus].compactMap { $0 }) { status in
-                            HStack(spacing: 6) {
-                                if status.queued {
-                                    Image(systemName: "clock").font(.system(size: 10))
-                                } else {
-                                    ProgressView().controlSize(.small).scaleEffect(0.7)
-                                }
-                                Text(status.footerDetail(at: context.date))
-                                    .font(Theme.Font.meta(10.5))
-                                    .monospacedDigit()
-                                if status.kind == "build" {
-                                    Button(status.stopRequested ? "Stopping" : "Stop") {
-                                        store.requestStop(jobID: status.id)
-                                    }
-                                    .buttonStyle(PillButton(.destructive, minHitHeight: 32))
-                                    .accessibilityLabel(status.stopRequested ? "Stopping build" : "Stop build")
-                                    .disabled(status.stopRequested)
-                                }
+                    HStack(spacing: 6) {
+                        if build.queued {
+                            Image(systemName: "clock").font(.system(size: 10))
+                        } else {
+                            ProgressView().controlSize(.small).scaleEffect(0.7)
+                        }
+                        Text(build.footerDetail(at: context.date))
+                        if build.kind == "build" {
+                            Button(build.stopRequested ? "Stopping" : "Stop") {
+                                store.requestStop(jobID: build.id)
                             }
-                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .buttonStyle(PillButton(.destructive, minHitHeight: 32))
+                            .accessibilityLabel(build.stopRequested ? "Stopping build" : "Stop build")
+                            .disabled(build.stopRequested)
                         }
                     }
                 }
-            } else if store.hasState {
+            } else if parse == nil, chat == nil, store.hasState {
                 Text("\(store.stagedForBuild.count) staged · \(store.builtCount) built")
-                    .font(Theme.Font.meta(10.5))
                     .foregroundStyle(Theme.Colors.textTertiary)
-                    .monospacedDigit()
                     .fixedSize()
-                    .lineLimit(1)
             }
         }
+        .font(Theme.Font.meta(10.5))
+        .foregroundStyle(Theme.Colors.textSecondary)
+        .monospacedDigit()
+        .lineLimit(1)
+        .truncationMode(.middle)
     }
-
 }

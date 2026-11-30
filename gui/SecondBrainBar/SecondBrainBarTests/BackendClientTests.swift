@@ -45,7 +45,7 @@ final class BackendClientTests: XCTestCase {
 
     func testImportReceiptConfirmsFilesWithoutAJob() async throws {
         let harness = try APITestHarness { _ in
-            (200, ["files": [APIFixtures.importFile()]])
+            (202, ["files": [APIFixtures.importFile()]])
         }
         let submission: ImportSubmission = try await harness.client.request("/imports", method: "POST",
             body: ["paths": ["/original/a.md"], "source_type": "auto"])

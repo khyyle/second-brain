@@ -2,8 +2,7 @@ import Foundation
 
 /// The derived state returned by GET /state: the authoritative
 /// staged set, estimated build cost, count of built pages, needs-review and
-/// skipped counts, whether a reviewed grouping has drifted from staging, and
-/// why each failed file failed. The app renders this rather than recomputing it.
+/// skipped counts, and whether a reviewed grouping has drifted from staging.
 struct AppState: Decodable {
     let staged: [StagedSource]
     let builtCount: Int
@@ -13,8 +12,6 @@ struct AppState: Decodable {
     let stale: Bool
     let needsReviewCount: Int
     let skippedCount: Int
-    /// Absolute path of a dropped file to why its last ingest failed.
-    let ingestFailures: [String: String]
     let generatedAt: String
     let pendingTriage: [String]
 
@@ -25,7 +22,6 @@ struct AppState: Decodable {
         case builtCount = "built_count"
         case needsReviewCount = "needs_review"
         case skippedCount = "skipped"
-        case ingestFailures = "ingest_failures"
         case generatedAt = "generated_at"
         case pendingTriage = "pending_triage"
     }
@@ -54,9 +50,6 @@ struct AppState: Decodable {
         stale = try container.decode(Bool.self, forKey: .stale)
         needsReviewCount = try container.decodeIfPresent(Int.self, forKey: .needsReviewCount) ?? 0
         skippedCount = try container.decodeIfPresent(Int.self, forKey: .skippedCount) ?? 0
-        ingestFailures = try container.decodeIfPresent(
-            [String: String].self, forKey: .ingestFailures
-        ) ?? [:]
         generatedAt = try container.decodeIfPresent(String.self, forKey: .generatedAt) ?? ""
         pendingTriage = try container.decodeIfPresent([String].self, forKey: .pendingTriage) ?? []
     }

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct QueueRow: View {
     let item: QueueItem
-    var failureReason: String? = nil
     let onOpen: () -> Void
     var onRemove: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
@@ -32,7 +31,7 @@ struct QueueRow: View {
                 .foregroundStyle(Theme.Colors.textPrimary)
                 .lineLimit(1).truncationMode(.middle)
                 .openableTitle(cleanName(item.displayName))
-            if item.state == .failed, let failureReason {
+            if item.state == .failed, let failureReason = item.failureReason {
                 ReasonBadge(
                     label: "Failed",
                     tint: Theme.Colors.danger,
@@ -47,9 +46,9 @@ struct QueueRow: View {
                     .disabled(store.locked)
             }
             TrailingReserve(hovering: hovering && onRemove != nil) {
-                if item.state.isWorking {
+                if item.state.isWorking, let since = item.since {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(formatElapsed(max(0, context.date.timeIntervalSince(item.since))))
+                        Text(formatElapsed(max(0, context.date.timeIntervalSince(since))))
                             .font(Theme.Font.meta(10))
                             .foregroundStyle(Theme.Colors.textTertiary)
                             .monospacedDigit()

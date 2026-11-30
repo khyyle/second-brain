@@ -16,6 +16,6 @@ struct ImportFile: Decodable {
         default: state = .waiting
         }
         return QueueItem(id: file_path, displayName: (file_path as NSString).lastPathComponent,
-                         state: state, since: backendDate(updated_at) ?? Date())
+                         state: state, since: backendDate(updated_at), failureReason: error)
     }
 }
