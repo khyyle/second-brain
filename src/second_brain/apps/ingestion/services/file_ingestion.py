@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from django.db import transaction
 from django.db.models import Case, QuerySet, Value, When
@@ -16,7 +18,7 @@ from django.utils import timezone
 
 from second_brain.apps.ingestion.services.file_imports import drop_path
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.ingestion.services.source_staging import remove_drop_copy, source_name
+from second_brain.apps.ingestion.services.source_staging import source_name
 from second_brain.apps.jobs.outcomes import CRASH_REASON
 from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.apps.library.services.source_files import (
@@ -144,12 +146,12 @@ def _claim_next(config: PipelineConfig) -> Source | None:
         return row if claimed else None
 
 
-_Version = tuple[int, int, int, int]
+_Version = tuple[int, int, int, int, int]
 
 
 def _version(path: Path) -> _Version:
-    stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns
+    stat = path.lstat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def _current_input(
@@ -194,12 +196,23 @@ def _duplicate_output(row: Source, config: PipelineConfig) -> str | None:
 
 
 def _discard_consumed(path: Path, version: _Version, config: PipelineConfig) -> None:
-    # Application writers use imports. A direct replacement in Finder does not.
+    # Application writers use imports; Finder doesn't. A stat followed by unlink(path)
+    # could delete a replacement. Capture the directory entry before deciding to unlink.
     try:
-        if _version(drop_path(str(path))) == version:
-            remove_drop_copy(path, config)
-    except (OSError, SecondBrainError):
-        logger.warning("Leaving changed or inaccessible drop %s alone", path)
+        if _version(drop_path(str(path))) != version:
+            return
+        captured = checked_path(config.data_dir, ".trash", uuid4().hex, path.name)
+        captured.parent.mkdir(parents=True)
+        path.rename(captured)
+        # Rename itself can advance ctime; inode, size and mtime survive the move.
+        if _version(captured)[:-1] != version[:-1]:
+            # Never overwrite a second replacement. If the slot is occupied or restoring
+            # fails, the first replacement remains recoverable from the ordinary trash.
+            os.link(captured, path, follow_symlinks=False)
+        captured.unlink()
+        captured.parent.rmdir()
+    except (OSError, SecondBrainError) as exc:
+        logger.warning("Could not finish cleaning up consumed drop %s: %s", path, exc)
 
 
 def process_next_file(

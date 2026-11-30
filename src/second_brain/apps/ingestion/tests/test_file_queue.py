@@ -92,6 +92,32 @@ def test_duplicate_uses_existing_output_and_preserves_origin(config, monkeypatch
     assert not process_next_file(config)
 
 
+@pytest.mark.parametrize("slot_reused", [False, True])
+def test_cleanup_never_unlinks_a_racing_replacement(config, monkeypatch, slot_reused):
+    drop = _queue(config, "notes.txt", "published")
+    replacement = drop.with_suffix(".new")
+    replacement.write_text("arrived during cleanup")
+    rename = Path.rename
+
+    def replace_before_capture(path, target):
+        if path == drop:
+            replacement.replace(drop)
+        captured = rename(path, target)
+        if path == drop and slot_reused:
+            drop.write_text("arrived after capture")
+        return captured
+
+    monkeypatch.setattr(Path, "rename", replace_before_capture)
+    assert process_next_file(config)
+    assert Source.objects.get().status == "complete"
+    if slot_reused:
+        assert drop.read_text() == "arrived after capture"
+        (saved,) = (config.data_dir / ".trash").rglob("notes.txt")
+        assert saved.read_text() == "arrived during cleanup"
+    else:
+        assert drop.read_text() == "arrived during cleanup"
+
+
 def test_direct_edit_during_publication_restores_old_output(config, monkeypatch):
     drop = _queue(config, "notes.txt", "version to supersede")
     destination = config.raw_dir / "documents/notes.md"
