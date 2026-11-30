@@ -46,13 +46,18 @@ struct QueueRow: View {
                     .disabled(store.locked)
             }
             TrailingReserve(hovering: hovering && onRemove != nil) {
-                if item.state.isWorking, let since = item.since {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(formatElapsed(max(0, context.date.timeIntervalSince(since))))
-                            .font(Theme.Font.meta(10))
-                            .foregroundStyle(Theme.Colors.textTertiary)
-                            .monospacedDigit()
+                if item.state.isWorking {
+                    HStack(spacing: 4) {
+                        Text(item.state.label)
+                        if let since = item.since {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                Text(formatElapsed(max(0, context.date.timeIntervalSince(since))))
+                            }
+                        }
                     }
+                    .font(Theme.Font.meta(10))
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .fixedSize()
                 } else if item.state == .finished {
                     Text(item.outcome?.rawValue ?? item.state.label)
                         .font(Theme.Font.meta(10))

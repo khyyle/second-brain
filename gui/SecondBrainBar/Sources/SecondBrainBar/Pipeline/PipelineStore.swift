@@ -76,15 +76,6 @@ final class PipelineStore: ObservableObject {
         }
     }
 
-    var parseDetail: String? {
-        let waiting = imports.lazy.filter { $0.status == "pending" }.count
-        if let current = imports.first(where: { $0.status == "processing" }) {
-            let name = (current.file_path as NSString).lastPathComponent
-            return waiting > 0 ? "Parsing \(name) · \(waiting) waiting" : "Parsing \(name)"
-        }
-        guard waiting > 0 else { return nil }
-        return "\(waiting) \(waiting == 1 ? "file" : "files") waiting to parse"
-    }
     var triageQueue: [QueueItem] {
         let current = triageStatus?.current_source
         var paths = Set(state?.pendingTriage ?? [])

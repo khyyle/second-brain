@@ -186,7 +186,7 @@ final class PipelineStoreTests: XCTestCase {
         let store = PipelineStore(config: harness.config, api: harness.client)
         await store.refreshNow()
         XCTAssertTrue(store.connected)
-        XCTAssertEqual(store.parseDetail, "Parsing c.pdf · 1 waiting")
+        XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state.label), ["parsing", "waiting"])
         XCTAssertEqual(store.triageQueue.map(\.state), [.triaging, .waiting])
         XCTAssertEqual(store.triageQueue.first?.since, backendDate(APIFixtures.timestamp))
         XCTAssertEqual(store.buildingSources, ["documents/b.md"])
@@ -195,7 +195,7 @@ final class PipelineStoreTests: XCTestCase {
         snapshot["triage_status"] = NSNull()
         snapshot["jobs"] = [["job": APIFixtures.job(kind: "index"), "progress": ["phase": "index"]]]
         await store.refreshNow()
-        XCTAssertEqual(store.parseDetail, "1 file waiting to parse")
+        XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state), [.waiting])
         XCTAssertEqual(store.triageQueue.map(\.state), [.waiting, .waiting])
         XCTAssertFalse(store.locked)
         XCTAssertNil(store.buildStatus)

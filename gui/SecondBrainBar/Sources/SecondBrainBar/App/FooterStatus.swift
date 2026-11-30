@@ -1,21 +1,11 @@
 import SwiftUI
 
-/// Parse, triage, and build can be active together. Only the build has a Stop button.
+/// Vault counts, or progress and Stop for the current build.
 struct FooterStatus: View {
     @EnvironmentObject private var store: PipelineStore
 
     var body: some View {
-        let parse = store.parseDetail
-        let chat = store.triageStatus?.current_source
-        VStack(alignment: .leading, spacing: 2) {
-            if let parse {
-                Label(parse, systemImage: "doc.text")
-                    .help(parse)
-            }
-            if let chat {
-                Label("Triaging \((chat as NSString).lastPathComponent)", systemImage: "text.magnifyingglass")
-                    .help(chat)
-            }
+        Group {
             if let build = store.buildStatus {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     HStack(spacing: 6) {
@@ -35,7 +25,7 @@ struct FooterStatus: View {
                         }
                     }
                 }
-            } else if parse == nil, chat == nil, store.hasState {
+            } else if store.hasState {
                 Text("\(store.stagedForBuild.count) staged · \(store.builtCount) built")
                     .foregroundStyle(Theme.Colors.textTertiary)
                     .fixedSize()

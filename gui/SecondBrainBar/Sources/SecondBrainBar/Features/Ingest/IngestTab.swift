@@ -13,7 +13,8 @@ struct IngestTab: View {
     @EnvironmentObject private var intake: DropIntake
 
     var body: some View {
-        let active = rows.items
+        // Keep both active workers on the first page of a long queue.
+        let active = rows.items.filter { $0.state.isWorking } + rows.items.filter { !$0.state.isWorking }
         let failed = queue.filter { $0.state == .failed }
         return VStack(spacing: 1) {
             if !review.isEmpty {

@@ -4,14 +4,17 @@ import XCTest
 
 @MainActor
 final class FooterLayoutTests: XCTestCase {
-    func testLongFilenameDoesNotMakeTheFooterTaller() async throws {
-        func footerSize(filename: String) async throws -> CGSize {
+    func testConcurrentParseAndTriageDoNotAddFooterLines() async throws {
+        func footerSize(ingesting: Bool) async throws -> CGSize {
             var snapshot = APIFixtures.desktop()
-            snapshot["imports"] = [APIFixtures.importFile(path: "/drops/\(filename)", status: "processing")]
+            if ingesting {
+                snapshot["imports"] = [APIFixtures.importFile(path: "/drops/Glow - Generative Flow with Invertible 1x1 Convolutions.pdf", status: "processing")]
+                snapshot["triage_status"] = ["current_source": "chatgpt/chat.md", "started_at": APIFixtures.timestamp, "error": NSNull()]
+            }
             let harness = try APITestHarness { _ in (200, snapshot) }
             let store = PipelineStore(config: harness.config, api: harness.client)
             await store.refreshNow()
-            XCTAssertNotNil(store.parseDetail)
+            XCTAssertTrue(store.hasState)
             let footer = ContentView(config: harness.config).footer
                 .environmentObject(store)
                 .padding(.horizontal, 14)
@@ -19,8 +22,8 @@ final class FooterLayoutTests: XCTestCase {
             return NSHostingView(rootView: footer).fittingSize
         }
 
-        let short = try await footerSize(filename: "Glow.pdf")
-        let long = try await footerSize(filename: "Glow - Generative Flow with Invertible 1x1 Convolutions (Kingma & Dhariwal).pdf")
-        XCTAssertEqual(long, short)
+        let idle = try await footerSize(ingesting: false)
+        let busy = try await footerSize(ingesting: true)
+        XCTAssertEqual(busy, idle)
     }
 }

@@ -29,7 +29,7 @@ struct QueueItem: Identifiable, Hashable {
         var label: String {
             switch self {
             case .waiting:    return "waiting"
-            case .processing: return "processing"
+            case .processing: return "parsing"
             case .triaging:   return "triaging"
             case .duplicate:  return "already processed"
             case .failed:     return "failed"
