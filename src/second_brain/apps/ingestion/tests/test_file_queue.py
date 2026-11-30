@@ -106,10 +106,9 @@ def test_unsafe_sidecar_rolls_back_markdown_and_preserves_input(config, tmp_path
     assert drop.is_file()
 
 
-def test_exports_precede_documents_and_only_publication_wakes_triage(config):
+def _queue_export(config):
     import json
 
-    _queue(config, "first.txt", "document")
     _queue(
         config,
         "chat.JSON",
@@ -130,6 +129,27 @@ def test_exports_precede_documents_and_only_publication_wakes_triage(config):
             ]
         ),
     )
+
+
+@pytest.mark.parametrize("resurfaced", [False, True])
+def test_reimport_honors_skip_even_after_build_purged_holding(config, triage_store, resurfaced):
+    rel = "chatgpt/hello-123.md"
+    triage_store.record(rel, "skip", 1.0)
+    active = config.raw_dir / rel
+    if resurfaced:
+        active.parent.mkdir()
+        active.write_text("stale re-import")
+    _queue_export(config)
+    assert process_next_file(config)
+    assert Source.objects.get().status == "complete"
+    assert not active.exists()
+    assert "question" in (config.raw_dir / ".skipped" / rel).read_text()
+    assert active.with_suffix(".json").is_file()
+
+
+def test_exports_precede_documents_and_only_publication_wakes_triage(config):
+    _queue(config, "first.txt", "document")
+    _queue_export(config)
     observed = []
 
     def on_publish():

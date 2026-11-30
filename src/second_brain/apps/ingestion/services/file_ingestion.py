@@ -18,7 +18,7 @@ from second_brain.apps.ingestion.services.file_imports import drop_path
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.ingestion.services.source_staging import remove_drop_copy, source_name
 from second_brain.apps.jobs.outcomes import CRASH_REASON
-from second_brain.apps.library.models import Source
+from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.apps.library.services.source_files import (
     checked_path,
     source_locations,
@@ -64,14 +64,31 @@ def _parse(path: Path, output: Path, config: PipelineConfig, source_type: str) -
 
 def _publish(parsed: _Parsed, stage: Path, lane: str, vault: Path, undo: ExitStack) -> str:
     """Publish only checked parser outputs, saving prior files for transaction rollback."""
+    skipped_paths = set(
+        TriageDecision.objects.filter(
+            decision="skip", raw_path__startswith=f"{lane}/"
+        ).values_list("raw_path", flat=True)
+    )
     for md in dict.fromkeys(parsed.markdown):
         if md.parent != stage or md.suffix != ".md" or Path(lane).name != lane:
             raise SecondBrainError("The parser produced an invalid output path.")
-        active, skipped = source_locations(vault, f"{lane}/{md.name}")
-        directory = (skipped if skipped.exists() else active).parent.relative_to(vault)
-        for file in (md, md.with_suffix(".json")):
+        relative = f"{lane}/{md.name}"
+        active, skipped = source_locations(vault, relative)
+        held = skipped.exists() or relative in skipped_paths
+        if held and active.exists():
+            # Repair an older re-import that resurfaced a previously skipped chat.
+            previous_active = stage.parent / "resurfaced" / md.name
+            previous_active.parent.mkdir(exist_ok=True)
+            active.replace(previous_active)
+            undo.callback(previous_active.replace, active)
+        # Triage moves only Markdown; sidecars retain their normal diagnostic location.
+        sidecar = md.with_suffix(".json")
+        destinations = (
+            skipped if held else active,
+            checked_path(vault, "raw", lane, sidecar.name),
+        )
+        for file, dest in zip((md, sidecar), destinations, strict=True):
             checked_path(stage, file.name)
-            dest = checked_path(vault, str(directory), file.name)
             dest.parent.mkdir(parents=True, exist_ok=True)
             if dest.exists():
                 # Keep the old inode available for rollback without ever hiding the live file.
