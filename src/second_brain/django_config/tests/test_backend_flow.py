@@ -112,6 +112,24 @@ def test_import_is_queued_then_worker_owns_parsing(api_client, config, tmp_path)
     assert "payload" not in detail["job"] and "config_snapshot" not in detail["job"]
 
 
+def test_build_does_not_wait_for_or_pick_up_inflight_imports(api_client, config, tmp_path):
+    ready = config.raw_dir / "documents/ready.md"
+    ready.parent.mkdir()
+    ready.write_text("Already staged when Build is pressed")
+    incoming = tmp_path / "later.md"
+    incoming.write_text("Still waiting for a parser when Build is pressed")
+    assert send(api_client, "post", "/imports", {"paths": [str(incoming)]}).status_code == 202
+
+    response = send(api_client, "post", "/builds", {"dry_run": True})
+    assert response.status_code == 202
+    job = Job.objects.get(pk=response.json()["id"])
+    run_attempt(job_queue.claim_next_job("ingest"))
+    assert (ready.parent / "later.md").is_file()
+    run_attempt(job_queue.claim_next_job("build"))
+    job.refresh_from_db()
+    assert job.result["planned_sources"] == ["documents/ready.md"]
+
+
 def test_build_captures_bytes_and_preferences_before_worker_runs(api_client, config):
     source = config.raw_dir / "documents" / "a.md"
     source.parent.mkdir(parents=True)
