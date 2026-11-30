@@ -32,7 +32,21 @@ def test_duplicate_content_keeps_its_origin_and_consumes_redundant_copies(
     assert not process_next_file(watched_config)
 
 
-def test_replaced_drop_is_not_consumed_using_old_bytes(config, manifest, monkeypatch):
+def test_identical_bytes_with_only_a_failed_row_are_not_duplicates(config, manifest):
+    failed = config.drops_dir / "documents" / "failed.md"
+    failed.write_text("same bytes")
+    good = failed.with_name("second.md")
+    good.write_bytes(failed.read_bytes())
+    watcher = SourceWatcher()
+    watcher.scan(config)
+    watcher.scan(config)
+    manifest.mark_failed(failed, "unavailable")
+    assert process_next_file(config)
+    assert manifest.get_entry(good).status == "complete"
+    assert "same bytes" in (config.raw_dir / "documents/second.md").read_text()
+
+
+def test_replaced_drop_is_not_consumed_using_old_bytes(config, monkeypatch):
     from second_brain.apps.ingestion.services import source_watching
     from second_brain.file_hashing import hash_file
 

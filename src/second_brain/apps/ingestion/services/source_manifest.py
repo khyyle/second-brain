@@ -72,65 +72,6 @@ class Manifest:
     Multi-row transitions use short transactions; parsing runs outside them.
     """
 
-    def needs_processing(self, file_path: Path, raw_dir: Path | None = None) -> bool:
-        """Check whether a file is new, changed, or missing its parsed output.
-
-        An unchanged failure waits for an explicit retry rather than repeating
-        the same attempt on every scan.
-
-        Parameters
-        ----------
-        file_path: Path
-            File to check.
-        raw_dir: Path | None
-            Raw output root. When provided, a previously-completed file
-            whose raw output no longer exists on disk is treated as needing
-            re-processing, so deleting raw outputs (e.g. pruning in Finder)
-            self-heals on the next re-upload.
-
-        Returns
-        -------
-        bool
-            ``True`` if the file should be (re-)processed.
-        """
-        current_hash = hash_file(file_path)
-        row = Source.objects.filter(pk=str(file_path)).first()
-        if row is None:
-            return not self._content_already_complete(current_hash, raw_dir)
-        if row.sha256 != current_hash:
-            return True
-        if row.status == "failed":
-            return False
-        if row.status == "pending":
-            return not self._content_already_complete(current_hash, raw_dir)
-        if row.status not in ("complete", "duplicate"):
-            return True
-        return raw_dir is not None and not raw_output_exists(raw_dir, row.raw_output)
-
-    def _content_already_complete(self, sha256: str, raw_dir: Path | None = None) -> bool:
-        """Return ``True`` if a completed entry with this content hash still
-        has its raw output on disk.
-
-        Parameters
-        ----------
-        sha256: str
-            Content hash to look for.
-        raw_dir: Path | None
-            Raw output root for existence checks. When None, any completed
-            row counts (existence is not verified).
-
-        Returns
-        -------
-        bool
-            Whether identical, still-present content has already been ingested.
-        """
-        outputs = Source.objects.filter(sha256=sha256, status="complete").values_list(
-            "raw_output", flat=True
-        )
-        if raw_dir is None:
-            return outputs.exists()
-        return any(raw_output_exists(raw_dir, output) for output in outputs)
-
     def mark_processing(self, file_path: Path, source_type: str) -> None:
         """Record that a file is being processed (upsert on file_path).
 
@@ -202,51 +143,6 @@ class Manifest:
         if content_hash is not None:
             values["content_hash"] = content_hash
         Source.objects.filter(pk=str(file_path)).update(**values)
-
-    def mark_duplicate(self, file_path: Path, source_type: str) -> None:
-        """Record a file whose content was already ingested under another path.
-
-        Existing terminal records are preserved. A pending managed copy can
-        become a duplicate while retaining its original-file association.
-
-        Parameters
-        ----------
-        file_path: Path
-            The duplicate file.
-        source_type: str
-            Label for the source lane it arrived through.
-
-        Returns
-        -------
-        None
-        """
-        sha = hash_file(file_path)
-        now = timezone.now()
-        with transaction.atomic():
-            existing = Source.objects.filter(pk=str(file_path)).first()
-            if existing is not None and existing.status != "pending":
-                return
-            output = (
-                Source.objects.filter(sha256=sha, status="complete")
-                .values_list("raw_output", flat=True)
-                .first()
-            )
-            Source.objects.update_or_create(
-                pk=str(file_path),
-                defaults={
-                    "status": "duplicate",
-                    "raw_output": output,
-                    "updated_at": now,
-                },
-                create_defaults={
-                    "sha256": sha,
-                    "source_type": source_type,
-                    "status": "duplicate",
-                    "raw_output": output,
-                    "updated_at": now,
-                    "ingested_at": now,
-                },
-            )
 
     def mark_failed(self, file_path: Path, error: str | None = None) -> None:
         """Record a failure that waits for a retry or changed file content.

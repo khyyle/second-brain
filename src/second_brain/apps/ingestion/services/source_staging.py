@@ -94,36 +94,32 @@ def stage_source_copy(
     previous = manifest.get_origin_copy(origin)
     if previous is not None:
         name = previous.source_type
-        checked_path(
+        destination = checked_path(
             config.data_dir, "drops", str(Path(previous.file_path).relative_to(config.drops_dir))
         )
-    if previous is not None and previous.origin_sha256 == hash_file(origin):
-        if previous.status in ("failed", "removed", "processing") and not explicit:
-            return Path(previous.file_path)
-        if previous.status == "pending" and Path(previous.file_path).is_file():
-            return Path(previous.file_path)
-        if previous.status in ("complete", "duplicate") and raw_output_exists(
-            config.raw_dir, previous.raw_output_path
+        if previous.origin_sha256 == hash_file(origin):
+            if previous.status in ("failed", "removed", "processing") and not explicit:
+                return destination
+            if previous.status == "pending" and destination.is_file():
+                return destination
+            if previous.status in ("complete", "duplicate") and raw_output_exists(
+                config.raw_dir, previous.raw_output_path
+            ):
+                return destination
+    else:
+        legacy = manifest.get_entry(origin)
+        if (
+            not explicit
+            and legacy is not None
+            and legacy.status in ("complete", "duplicate")
+            and legacy.sha256 == hash_file(origin)
+            and raw_output_exists(config.raw_dir, legacy.raw_output_path)
         ):
-            return Path(previous.file_path)
-    legacy = manifest.get_entry(origin)
-    if (
-        previous is None
-        and legacy is not None
-        and legacy.status in ("complete", "duplicate")
-        and not explicit
-        and not manifest.needs_processing(origin, config.raw_dir)
-    ):
-        return origin
-
-    destination = (
-        Path(previous.file_path)
-        if previous is not None
-        else _copy_destination(origin, name, config, manifest, legacy)
-    )
-    destination = checked_path(
-        config.data_dir, "drops", str(destination.relative_to(config.drops_dir))
-    )
+            return origin
+        destination = _copy_destination(origin, name, config, manifest, legacy)
+        destination = checked_path(
+            config.data_dir, "drops", str(destination.relative_to(config.drops_dir))
+        )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".copy-", dir=destination.parent) as temporary:
         copied = Path(temporary) / "new"
