@@ -36,9 +36,6 @@ class PipelineStatus:
     current_sources: tuple[str, ...]
         Paths relative to raw/ for the sources currently being processed;
         empty when individual sources are not reported.
-    queued_sources: tuple[str, ...]
-        Paths relative to raw/ waiting after the current sources; empty when
-        the queue is exhausted or not reported.
     current_started_at: str
         ISO 8601 start time of the current sources, or an empty string if unreported.
     current_cost_usd: float | None
@@ -56,7 +53,6 @@ class PipelineStatus:
     started_at: str
     cost_usd: float | None
     current_sources: tuple[str, ...]
-    queued_sources: tuple[str, ...]
     current_started_at: str
     current_cost_usd: float | None
     current_activity: str
@@ -83,7 +79,6 @@ def update_progress(
     current_started_at: str = "",
     current_cost_usd: float | None = 0.0,
     current_activity: str = "",
-    queued_sources: tuple[str, ...] = (),
 ) -> None:
     """Replace progress on the bound running job.
 
@@ -109,8 +104,6 @@ def update_progress(
         API cost so far for the sources being compiled, or None if unknown.
     current_activity: str
         What the build agent is doing for them, as a short phrase.
-    queued_sources: tuple[str, ...]
-        Raw paths still waiting in this stage after the current ones.
 
     Returns
     -------
@@ -125,7 +118,6 @@ def update_progress(
         started_at=started_at,
         cost_usd=cost_usd,
         current_sources=current_sources,
-        queued_sources=queued_sources,
         current_started_at=current_started_at,
         current_cost_usd=current_cost_usd,
         current_activity=current_activity,
