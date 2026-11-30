@@ -5,7 +5,6 @@ from second_brain.apps.ingestion.services.triage.classification import (
     TriageResult,
     heuristic_skip,
     triage_content,
-    triage_file,
 )
 
 __all__ = [
@@ -13,5 +12,4 @@ __all__ = [
     "TriageResult",
     "heuristic_skip",
     "triage_content",
-    "triage_file",
 ]
