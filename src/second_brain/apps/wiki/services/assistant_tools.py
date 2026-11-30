@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import heapq
 from collections import defaultdict
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.library.services.source_files import checked_path
 from second_brain.apps.wiki.services.search_index import SearchIndex
 from second_brain.apps.wiki.services.slugs import normalize_link_target, slugify
@@ -28,14 +28,7 @@ from second_brain.apps.wiki.tool_limits import (
     INDEX_PAGES_PER_DOMAIN,
     MAX_SOURCE_LENGTH_CHARS,
 )
-from second_brain.django_config.vault_storage import atomic_write
-
-
-def _queue_ingest(path: Path) -> None:
-    """Queue a captured source through Django's durable job lifecycle."""
-    from second_brain.apps.jobs.services.job_queue import enqueue_job
-
-    enqueue_job("ingest", {"paths": [str(path)], "drops_only": True})
+from second_brain.django_config.vault_storage import atomic_write, vault_lock
 
 
 def _more_note(shown: int, total: int, *, offset: int = 0, pageable: bool = True) -> str:
@@ -154,7 +147,6 @@ class WikiTools:
         wiki_dir: Path,
         raw_dir: Path,
         search_index: SearchIndex,
-        ingest_trigger: Callable[[Path], None] | None = None,
     ) -> None:
         """
         Initialize WikiTools with directory paths and a search index.
@@ -167,14 +159,10 @@ class WikiTools:
             Root directory of raw ingested source documents.
         search_index: SearchIndex
             Shared search index instance for FTS queries.
-        ingest_trigger: Callable[[Path], None] | None
-            Invoked with a freshly captured note's path to start its ingest.
-            Defaults to queueing an ingestion job.
         """
         self._wiki = wiki_dir
         self._raw = raw_dir
         self._search = search_index
-        self._ingest_trigger = ingest_trigger or _queue_ingest
 
     def search_wiki(self, query: str, limit: int = DEFAULT_SEARCH_LIMIT) -> str:
         """
@@ -375,7 +363,7 @@ class WikiTools:
         title: str | None = None,
         topic: str | None = None,
     ) -> str:
-        """Write a freeform note into drops/documents/ and invoke the ingestion callback.
+        """Write a freeform note into drops/documents/ and record it as pending.
 
         Strips supplied frontmatter, creates source metadata, and writes the note
         atomically. Empty content returns a message without writing a file.
@@ -402,14 +390,6 @@ class WikiTools:
         slug = slugify(heading) or "note"
 
         captured_at = datetime.now(tz=UTC)
-        drops_documents = self._raw.parent / "drops" / "documents"
-        drops_documents.mkdir(parents=True, exist_ok=True)
-        path = checked_path(
-            self._raw.parent,
-            "drops",
-            "documents",
-            f"{captured_at:%Y-%m-%d-%H%M%S}-{slug}-{uuid4().hex[:8]}.md",
-        )
 
         frontmatter = [
             "---",
@@ -421,8 +401,19 @@ class WikiTools:
             frontmatter.append(f'suggested_topic: "{topic}"')
         frontmatter.append("---")
 
-        atomic_write(path, "\n".join(frontmatter) + "\n\n" + text + "\n")
-        self._ingest_trigger(path)
+        with vault_lock("imports"):
+            path = checked_path(
+                self._raw.parent,
+                "drops",
+                "documents",
+                f"{captured_at:%Y-%m-%d-%H%M%S}-{slug}-{uuid4().hex}.md",
+            )
+            atomic_write(path, "\n".join(frontmatter) + "\n\n" + text + "\n")
+            try:
+                Manifest().record_pending(path, "documents")
+            except Exception:
+                path.unlink()
+                raise
         return (
             f"Captured to {path.relative_to(self._raw.parent)} and queued for ingest. "
             "It will be triaged and compiled into the wiki on the next build."
