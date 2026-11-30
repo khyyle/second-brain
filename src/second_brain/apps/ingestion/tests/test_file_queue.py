@@ -1,5 +1,7 @@
 """The claim is a version of a managed file, not permission to consume its replacement."""
 
+from pathlib import Path
+
 import pytest
 
 from second_brain.apps.ingestion.services.file_ingestion import process_next_file
@@ -88,6 +90,28 @@ def test_duplicate_uses_existing_output_and_preserves_origin(config, monkeypatch
     )
     assert not other.exists()
     assert not process_next_file(config)
+
+
+def test_direct_edit_during_publication_restores_old_output(config, monkeypatch):
+    drop = _queue(config, "notes.txt", "version to supersede")
+    destination = config.raw_dir / "documents/notes.md"
+    destination.parent.mkdir()
+    destination.write_text("previously published")
+    replace = Path.replace
+
+    def edit_during_move(path, target):
+        if target == destination:
+            drop.write_text("new version")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", edit_during_move)
+        assert process_next_file(config)
+    assert destination.read_text() == "previously published"
+    assert not destination.with_suffix(".json").exists()
+    assert Source.objects.get().status == "pending"
+    assert process_next_file(config)
+    assert "new version" in destination.read_text()
 
 
 def test_unsafe_sidecar_rolls_back_markdown_and_preserves_input(config, tmp_path):

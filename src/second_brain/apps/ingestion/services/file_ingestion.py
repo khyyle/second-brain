@@ -88,7 +88,7 @@ def _publish(parsed: _Parsed, stage: Path, lane: str, vault: Path, undo: ExitSta
             checked_path(vault, "raw", lane, sidecar.name),
         )
         for file, dest in zip((md, sidecar), destinations, strict=True):
-            checked_path(stage, file.name)
+            checked_path(vault, str(file.relative_to(vault)))
             dest.parent.mkdir(parents=True, exist_ok=True)
             if dest.exists():
                 # Keep the old inode available for rollback without ever hiding the live file.
@@ -162,9 +162,15 @@ def _current_input(
         path = drop_path(row.pk)
         version = _version(path)
         current_hash = hash_file(path)
-        if row.sha256 == current_hash and (before is None or before == version):
+        if _version(drop_path(row.pk)) != version:
+            # A direct writer raced the hash. Never treat those bytes as a stable version.
+            claim.update(status="pending", error=None, updated_at=timezone.now())
+        elif row.sha256 == current_hash and (before is None or before == version):
             return version
-        claim.update(status="pending", sha256=current_hash, error=None, updated_at=timezone.now())
+        else:
+            claim.update(
+                status="pending", sha256=current_hash, error=None, updated_at=timezone.now()
+            )
         return None
     except FileNotFoundError:
         reason = "The queued file is no longer available."
@@ -228,6 +234,9 @@ def process_next_file(
                 return True
             with vault_lock("raw-sources"):
                 if duplicate := _duplicate_output(row, config):
+                    if _version(drop_path(row.pk)) != before:
+                        claim.update(status="pending", updated_at=timezone.now())
+                        return True
                     claim.update(
                         status="duplicate", raw_output=duplicate, updated_at=timezone.now()
                     )
@@ -239,19 +248,25 @@ def process_next_file(
             stage = Path(temp) / "output"
             with parse_context():
                 parsed = _parse(path, stage, config, row.source_type)
-            with vault_lock("imports"):
+            with vault_lock("imports"), vault_lock("raw-sources"):
                 if _current_input(row, claim, before) is None:
                     return True
-                with vault_lock("raw-sources"), ExitStack() as undo:
+                with ExitStack() as undo:
                     with transaction.atomic(durable=True):
                         output = _publish(parsed, stage, lane, config.data_dir, undo)
-                        claim.update(
+                        # A large export can take time to publish. Finder writers do not
+                        # acquire our locks: roll back if the input changed during the moves.
+                        if _version(drop_path(row.pk)) != before:
+                            raise SecondBrainError("The input changed during publication.")
+                        committed = claim.update(
                             status="complete",
                             raw_output=output,
                             parse_lane=parsed.lane,
                             content_hash=parsed.content_hash,
                             updated_at=timezone.now(),
                         )
+                        if not committed:
+                            raise SecondBrainError("The input was replaced during publication.")
                     undo.pop_all()
                 _discard_consumed(path, before, config)
     except SecondBrainError as exc:
