@@ -29,7 +29,9 @@ _MAX_BACKOFF = 300
 _status_lock = Lock()
 
 
-class _TriageStatus(BaseModel):
+class TriageStatus(BaseModel):
+    """Transient triage activity shared by the worker and desktop snapshot."""
+
     current_source: str | None
     started_at: datetime | None
     error: str | None
@@ -48,7 +50,7 @@ def clear_triage_status() -> None:
         logger.warning("Could not clear triage status: %s", exc)
 
 
-def _publish_status(stop: Event, status: _TriageStatus) -> None:
+def _publish_status(stop: Event, status: TriageStatus) -> None:
     try:
         # Don't recreate a stale file after the main thread starts shutdown cleanup.
         with _status_lock:
@@ -61,7 +63,7 @@ def _publish_status(stop: Event, status: _TriageStatus) -> None:
 def read_triage_status() -> dict[str, str | None] | None:
     """Return the active chat or retry error, or None for idle/missing/invalid status."""
     try:
-        status = _TriageStatus.model_validate_json(_status_path().read_bytes())
+        status = TriageStatus.model_validate_json(_status_path().read_bytes())
     except (OSError, ValidationError):
         return None
     return status.model_dump(mode="json")
@@ -107,7 +109,7 @@ def run_triage(stop: Event, wake: Event) -> None:
                         if not _model_ready():
                             delay = _MODEL_POLL_SECONDS
                             break
-                        status = _TriageStatus(
+                        status = TriageStatus(
                             current_source=rel, started_at=timezone.now(), error=None
                         )
                         _publish_status(stop, status)
@@ -123,7 +125,7 @@ def run_triage(stop: Event, wake: Event) -> None:
                     logger.exception("Triage pass failed")
                     error = "Triage failed unexpectedly. Review the backend logs."
                 if not stop.is_set():
-                    status = _TriageStatus(current_source=None, started_at=None, error=error)
+                    status = TriageStatus(current_source=None, started_at=None, error=error)
                     _publish_status(stop, status)
                     stop.wait(backoff)
                     backoff = min(backoff * 2, _MAX_BACKOFF)

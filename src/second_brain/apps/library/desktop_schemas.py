@@ -5,14 +5,9 @@ from ninja import Schema
 from second_brain.apps.compilation.schemas import BuildAction, GroupingPlan
 from second_brain.apps.inference.schemas import InferenceStatusOut
 from second_brain.apps.ingestion.schemas import ImportFile
+from second_brain.apps.ingestion.services.triage.worker import TriageStatus
 from second_brain.apps.jobs.schemas import JobProgress
 from second_brain.apps.library.schemas import LibraryState, TriageOut
-
-
-class TriageStatus(Schema):
-    current_source: str | None
-    started_at: str | None
-    error: str | None
 
 
 class DesktopState(Schema):
