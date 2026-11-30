@@ -125,7 +125,11 @@ def recover_files(vault: Path, *, respawn: bool) -> None:
 
 
 def _claim_next(config: PipelineConfig) -> Source | None:
-    priority = Case(When(file_path__iendswith=".json", then=Value(0)), default=Value(1))
+    priority = Case(
+        When(file_path__iendswith=".json", then=Value(0)),
+        *(When(file_path__iendswith=suffix, then=Value(1)) for suffix in _TEXT_SUFFIXES),
+        default=Value(2),
+    )
     with transaction.atomic():
         pending = Source.objects.filter(
             status="pending", file_path__startswith=f"{config.drops_dir}/"

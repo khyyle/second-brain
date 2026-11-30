@@ -106,6 +106,17 @@ def test_unsafe_sidecar_rolls_back_markdown_and_preserves_input(config, tmp_path
     assert drop.is_file()
 
 
+def test_text_files_run_in_pending_order_ahead_of_older_pdfs(config):
+    pdf = _queue(config, "paper.pdf", "not a pdf")
+    first = _queue(config, "z-last-alphabetically.TeX", "latex notes")
+    second = _queue(config, "a-first-alphabetically.txt", "plain notes")
+    assert process_next_file(config)
+    assert not first.exists()
+    assert second.exists() and pdf.exists()
+    assert process_next_file(config)
+    assert not second.exists() and pdf.exists()
+
+
 def _queue_export(config):
     import json
 
