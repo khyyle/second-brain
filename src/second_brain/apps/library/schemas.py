@@ -10,7 +10,7 @@ from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.django_config.schemas import RequestSchema
 
 TriageVerdict = Literal["worthwhile", "review", "skip"]
-SourceStatus = Literal["pending", "processing", "complete", "duplicate", "failed"]
+SourceStatus = Literal["pending", "processing", "complete", "duplicate", "failed", "removed"]
 
 
 class SourceListQuery(RequestSchema):

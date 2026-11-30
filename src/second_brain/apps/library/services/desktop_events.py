@@ -64,6 +64,7 @@ class VaultChangeHandler(FileSystemEventHandler):
             return True
         if parts[0] == ".backend":
             return len(parts) == 2 and parts[1] in {
+                "ingest-worker.json",
                 "inference-generation.json",
                 "inference-embedding.json",
             }
@@ -105,7 +106,7 @@ def read_snapshot() -> tuple[str, str]:
     payload: str
         Complete snapshot encoded as compact JSON.
     signature: str
-        Sorted JSON with generation and heartbeat timestamps removed, so timestamp-only
+        Sorted JSON with snapshot and progress timestamps removed, so timestamp-only
         changes compare equal. This is a comparison value, not a hash.
     """
     try:
@@ -114,7 +115,6 @@ def read_snapshot() -> tuple[str, str]:
         # Timestamp-only changes do not count as state changes.
         snapshot["state"].pop("generated_at", None)
         for entry in snapshot["jobs"]:
-            entry["job"].pop("heartbeat_at", None)
             entry["progress"].pop("updated_at", None)
         signature = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
         return payload, signature
