@@ -126,7 +126,9 @@ Everything sits under the vault root, `~/second-brain/`:
 
 `manifest.db` and `search.db` are detailed in [wiki structure](wiki-structure.md#the-two-databases).
 
-Long-running operations, including ingestion and builds, are saved as jobs in `manifest.db`. Each job records the requested work, settings, status, progress, and result or error. Workers claim queued jobs and update these records while they run. The records survive a backend restart--unfinished running jobs are marked interrupted and retrying creates a new attempt linked to the original.
+An input file's manifest row is its queue entry. The parse worker takes one `pending` file at a time: chat exports first, then text files, then PDFs. A separate thread asks the generation server to triage published chats while parsing continues. Neither stage requires an ingest job. A failed file stays visible with its own reason and Retry; it does not hold up the files behind it.
+
+Builds and grouping previews have a different lifetime: each request creates one job with captured inputs, settings, progress and an outcome. Stop acts on that run. A quit interrupts it rather than starting more provider work without asking.
 
 Before queueing a build, the backend copies its selected Markdown into `.backend/jobs/<job-id>/raw/` and saves the current preferences with the job. Later file and settings changes cannot alter that attempt's inputs. `.clusters.json` stores the grouping preview; `.cluster-overrides.json` stores excluded sources and groups chosen for splitting.
 

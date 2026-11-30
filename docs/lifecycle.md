@@ -12,7 +12,7 @@ When you preview a grouping, the proposed grouping is written as two JSON files 
 
 ## The life of a source
 
-1. A file is dropped or copied into `drops/`. Watched originals are copied into the same queue, with their original path and captured content hash recorded in the manifest. All watched inputs are captured before parsing starts.
+1. A file is dropped or copied into `drops/`. Watched originals are copied into the same queue, with their original path and captured content hash recorded in the manifest. Each captured file becomes eligible on its own; upload selections are not separate processing batches.
 2. The parser writes Markdown into `raw/<source name>/`, the manifest row is marked complete with the source's content hash, and the queued copy is removed from `drops/`. Watched originals remain untouched. A failed copy stays in Ingest with its reason and Retry; automatic scans try it again only when its contents or the original change.
 3. By default, ChatGPT conversations go through triage and other documents skip this step. Triage records a Keep, Review, or Skip decision; chats marked for review are copied into `inbox/`.
 4. A build captures eligible Markdown and preferences when submitted. The agent writes wiki pages from those copies, records the compiled versions, and makes a wiki commit. A changed parsed version is eligible for a later build.
@@ -24,6 +24,14 @@ The wiki directory is its own git repository. The first build runs `git init` if
 A build creates checkpoints as it makes progress. When the compilation agent finishes a source or a reviewed cluster of sources, that wiki change is committed immediately. If a later source fails, or if you stop the build, only the unfinished work is discarded. When the build ends, the backend rebuilds and commits the index, gap list, domain views, and recently-updated list from the saved pages. Domain edits (a rename, merge, or delete, from the app or the CLI) are checkpointed the same way, each in a separate commit.
 
 Each checkpoint stages the whole wiki tree and is skipped when nothing changed. This has one consequence worth knowing: hand edits left uncommitted in the wiki are swept into the next build's checkpoint. They are preserved, not lost, but they will sit under an automatic commit message instead of one of your own. Commit by hand first if you want those edits separated. Overall, the wiki history is a local chain of checkpoints that can be inspected and rolled back with the [wiki maintenance commands](cli.md#wiki-maintenance).
+
+If the worker is killed in the middle of a build unit, its uncommitted changes may sit alongside edits you made yourself. In that case, the next build will stop before making a provider call or touching those edits. Inspect `git status -uall` in the wiki directory, commit what you want to keep or set it aside with `git stash -u`, then press Build again. Completed source versions stay recorded.
+
+## Upgrading from ingest jobs
+
+The database migration removes old ingest and index **job history**, not the source records, staged Markdown, or build and preview attempts. On startup the parse worker picks up pending copies and retries files left processing at the previous app exit. If a parser process crashes while the app stays open, only its current file is marked failed; Retry is explicit so a bad PDF cannot repeatedly crash the queue.
+
+For API clients, `POST /imports` now returns `{files}` without a job ID. Read `GET /imports` for outcomes and use `POST /imports/retry` with `{"file_path": "…"}` to retry one failed file. `/ingestion/runs` and the ingest job lane no longer exist. `/jobs` reports builds and previews; `lane`, `heartbeat_at` and `retry_of` are no longer in its response.
 
 ## Hashing and caching
 
@@ -37,13 +45,13 @@ The page cache can be rebuilt by re-OCR, and the backend refreshes `search.db` f
 
 Use a row's remove action in the app or the [source-management commands](cli.md#common-commands). What a removal means depends on how far the source has traveled:
 
-- **Remove a pending input** (an Ingest row, or `second-brain forget-drop`). The file in `drops/` moves to the vault's `.trash/` and its record is removed. Wait for ingestion to finish, or cancel its queued jobs, before removing the copy. If its original remains in a watched folder, a later scan can capture it again.
+- **Remove a pending input** (an Ingest row, or `second-brain forget-drop`). The copy in `drops/` moves to `.trash/`. You can remove a waiting file or one being parsed; if the parser is already running, its result is discarded. If the file came from an original, the manifest remembers the removed version so a watcher won't immediately copy it back. Editing the original or explicitly importing it again makes it eligible.
 - **Skip a chat** (Skip on a review row or a staged chat). The conversation leaves the staged list but its verdict is remembered, so re-importing the same export keeps it skipped instead of resurfacing it for review. A skip, yours or the triage model's, is recoverable until the next build: **Keep** on the skipped row re-stages it, while a complete build can purge the skipped copy (the verdict stays). Cleanup waits if sources or grouping changed after submission or ingestion is still active.
 - **Remove a staged source** (a Build row, or `second-brain forget`). This forgets the source entirely: its Markdown in `raw/` moves to the vault's `.trash/` and every record of it is cleared with it, so a re-import would treat it as new. An original still in a watched folder can be captured again on a later scan.
 
 Skipping and removing both take a source out of the build. The difference is memory: a skip keeps the verdict and can be undone, while removal forgets immediately. Removal also clears any record that the source was compiled or set aside.
 
-Source deletion, triage changes, and restaging are blocked while ingestion is queued or running. They are also blocked for sources included in a queued or running build.
+You can delete, triage, or restage unrelated sources during parsing. A source that the current parser could replace, or that a queued or running build or preview has captured, is protected until that work finishes.
 
 ## Self-healing
 

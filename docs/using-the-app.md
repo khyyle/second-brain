@@ -55,4 +55,4 @@ Files that fail stay visible in Ingest with a reason and Retry. The same failed 
 
 Leave the app running to keep watching folders; closing its window is fine.
 
-Automatic runs only ingest and stage sources. Press Build wiki when you are ready to compile them.
+Press **Build wiki** to compile what is staged at that moment. You do not have to wait for ingestion to finish. Files that finish parsing or triage after you press Build stay staged for the next build; they do not change the current build's inputs.
