@@ -18,19 +18,16 @@ router = Router(tags=["Jobs"])
 )
 def list_jobs(
     request: HttpRequest,
-    lane: str | None = None,
     status: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> dict:
-    """List attempts newest first, with optional lane and status filters.
+    """List attempts newest first, optionally filtered by status.
 
     Parameters
     ----------
     request: HttpRequest
         Incoming authenticated HTTP request.
-    lane: str | None
-        Optional ingest or build lane filter.
     status: str | None
         Optional job-status filter.
     limit: int
@@ -43,7 +40,7 @@ def list_jobs(
     dict
         Jobs ordered newest first, matching total, limit, and offset.
     """
-    return job_queue.list_jobs(lane=lane, status=status, limit=limit, offset=offset)
+    return job_queue.list_jobs(status=status, limit=limit, offset=offset)
 
 
 @router.get(

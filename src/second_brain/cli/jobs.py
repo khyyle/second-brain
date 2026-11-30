@@ -10,11 +10,10 @@ from .common import json_output, print_result, print_submission, request, summar
 
 @click.group()
 def jobs() -> None:
-    """Inspect, cancel, and retry background jobs."""
+    """Inspect, cancel, and retry builds and grouping previews."""
 
 
 @jobs.command("list")
-@click.option("--lane", type=click.Choice(["ingest", "build"]))
 @click.option("--status", "job_status", help="Filter by job status, such as failed or running.")
 @click.option("-n", "--limit", type=click.IntRange(1, 200), default=50, show_default=True)
 @click.option("--offset", type=click.IntRange(min=0), default=0)
@@ -22,7 +21,6 @@ def jobs() -> None:
 @click.pass_context
 def jobs_list(
     context: click.Context,
-    lane: str | None,
     job_status: str | None,
     limit: int,
     offset: int,
@@ -30,8 +28,6 @@ def jobs_list(
 ) -> None:
     """List attempts, newest first."""
     params = {"limit": limit, "offset": offset}
-    if lane:
-        params["lane"] = lane
     if job_status:
         params["status"] = job_status
     result = request(context, "GET", "/jobs", params=params)

@@ -103,12 +103,11 @@ def api_client(config, client, settings):
 
 @pytest.fixture
 def job_factory(transactional_db):
-    """Create durable attempts with valid lane defaults; callers override relevant fields."""
+    """Create a build or grouping preview attempt."""
     from second_brain.apps.jobs.models import Job
 
     def create(*, kind="build", **fields):
-        values = {"lane": "ingest" if kind == "ingest" else "build", **fields}
-        return Job.objects.create(kind=kind, **values)
+        return Job.objects.create(kind=kind, **fields)
 
     return create
 
@@ -134,9 +133,6 @@ def read_job_progress(active_job):
 
     def read():
         active_job.refresh_from_db()
-        progress = dict(active_job.progress)
-        if active_job.heartbeat_at:
-            progress["updated_at"] = active_job.heartbeat_at.isoformat()
-        return progress
+        return dict(active_job.progress)
 
     return read
