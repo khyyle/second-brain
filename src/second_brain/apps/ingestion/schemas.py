@@ -6,7 +6,6 @@ from typing import Literal
 from ninja import Schema
 from pydantic import Field
 
-from second_brain.apps.jobs.schemas import JobOut
 from second_brain.django_config.schemas import RequestSchema
 
 
@@ -15,9 +14,8 @@ class ImportRequest(RequestSchema):
     source_type: Literal["documents", "chatgpt", "auto"] = "documents"
 
 
-class IngestRequest(RequestSchema):
-    drops_only: bool = False
-    file_path: str | None = None
+class RetryImport(RequestSchema):
+    file_path: str
 
 
 class ImportFile(Schema):
@@ -28,5 +26,4 @@ class ImportFile(Schema):
 
 
 class ImportSubmission(Schema):
-    job: JobOut
     files: list[ImportFile]

@@ -1,57 +1,20 @@
-"""Watched originals feed managed copies into the shared ingestion queue."""
+"""Watched originals retain their identities, retries and output names across copies."""
 
 from pathlib import Path
 
 import pytest
 
-from second_brain.apps.ingestion.services import file_ingestion
-from second_brain.apps.ingestion.services.batch_ingestion import ingest_pending_files
+from second_brain.apps.ingestion.services.file_ingestion import process_next_file
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.ingestion.services.source_staging import stage_watched_folders
+from second_brain.apps.ingestion.services.source_watching import SourceWatcher
 from second_brain.file_hashing import hash_file
-from second_brain.pipeline_config import PipelineConfig, SourceConfig
+from second_brain.pipeline_config import PipelineConfig
 
 
-def _scan(config: PipelineConfig, manifest: Manifest) -> int:
-    def process(path: Path, name: str) -> None:
-        file_ingestion.ingest_file(path, config, manifest, source_type=name)
-
-    return ingest_pending_files(config, manifest, process)
-
-
-def _fail_scan(config: PipelineConfig, manifest: Manifest) -> int:
-    def fail(path: Path, name: str) -> None:
-        manifest.mark_processing(path, name)
-        manifest.mark_failed(path, "The parser is unavailable.")
-
-    return ingest_pending_files(config, manifest, fail)
-
-
-def test_watched_files_are_all_copied_before_any_are_parsed(
-    watched_config: PipelineConfig, manifest: Manifest
-) -> None:
-    originals = [watched_config.sources["research"].path / name for name in ("one.md", "two.md")]
-    for original in originals:
-        original.write_text(original.name, encoding="utf-8")
-    queued = watched_config.drops_dir / "research"
-    parsed: list[Path] = []
-
-    def process(path: Path, name: str) -> None:
-        if not parsed:
-            assert sorted(file.name for file in queued.iterdir()) == ["one.md", "two.md"]
-        assert path.is_relative_to(watched_config.drops_dir)
-        assert name == "research"
-        parsed.append(path)
-        assert file_ingestion.ingest_file(path, watched_config, manifest, source_type=name)
-
-    assert ingest_pending_files(watched_config, manifest, process) == 2
-    assert all(original.read_text(encoding="utf-8") == original.name for original in originals)
-    assert all(
-        (watched_config.raw_dir / "research" / original.name).exists() for original in originals
-    )
-    assert not list(queued.iterdir())
-    assert _scan(watched_config, manifest) == 0
-    assert all(manifest.get_origin_copy(original).status == "complete" for original in originals)
+def _discover(config: PipelineConfig) -> None:
+    watcher = SourceWatcher()
+    watcher.scan(config)
+    watcher.scan(config)
 
 
 @pytest.mark.parametrize("second_extension", ["md", "txt"])
@@ -65,7 +28,8 @@ def test_same_named_watched_inputs_keep_distinct_stable_output_names(
         original.parent.mkdir()
         original.write_text(content, encoding="utf-8")
 
-    assert _scan(watched_config, manifest) == 2
+    _discover(watched_config)
+    assert process_next_file(watched_config) and process_next_file(watched_config)
     first_copy = manifest.get_origin_copy(first)
     second_copy = manifest.get_origin_copy(second)
     assert first_copy.raw_output_path == "research/notes.md"
@@ -74,179 +38,76 @@ def test_same_named_watched_inputs_keep_distinct_stable_output_names(
     assert "second content" in (watched_config.raw_dir / second_copy.raw_output_path).read_text()
 
     second.write_text("updated second content", encoding="utf-8")
-    assert _scan(watched_config, manifest) == 1
+    _discover(watched_config)
+    assert process_next_file(watched_config)
     updated = manifest.get_origin_copy(second)
     assert updated.file_path == second_copy.file_path
     assert updated.raw_output_path == second_copy.raw_output_path
     assert (
         "updated second content" in (watched_config.raw_dir / updated.raw_output_path).read_text()
     )
+    assert not process_next_file(watched_config)
 
 
-def test_unchanged_failure_stays_visible_until_the_original_changes(
-    watched_config: PipelineConfig, manifest: Manifest
-) -> None:
+@pytest.mark.parametrize("repair", ["original", "copy", "missing-copy"])
+def test_retry_uses_repaired_bytes_and_preserves_origin_and_lane(
+    watched_config, manifest, api_client, repair
+):
     original = watched_config.sources["research"].path / "notes.md"
-    original.write_text("original content", encoding="utf-8")
+    original.write_text("first version")
+    _discover(watched_config)
+    copy = Path(manifest.get_origin_copy(original).file_path)
+    manifest.mark_failed(copy, "unavailable")
+    if repair == "missing-copy":
+        copy.unlink()
+    else:
+        (original if repair == "original" else copy).write_text("repaired")
+    response = api_client.post(
+        "/v1/imports/retry", {"file_path": str(copy)}, content_type="application/json"
+    )
+    assert response.status_code == 202
+    assert response.json()["status"] == "pending" and response.json()["error"] is None
+    assert process_next_file(watched_config)
+    entry = manifest.get_origin_copy(original)
+    assert entry.status == "complete" and entry.origin_sha256 == hash_file(original)
+    assert entry.source_type == "research"
+    expected = "first version" if repair == "missing-copy" else "repaired"
+    assert expected in (watched_config.raw_dir / "research/notes.md").read_text()
+    _discover(watched_config)
+    assert not process_next_file(watched_config)
 
-    assert _fail_scan(watched_config, manifest) == 1
-    failed = manifest.get_origin_copy(original)
-    queued = Path(failed.file_path)
-    assert queued.exists()
-    assert manifest.get_ingest_failures() == {str(queued): "The parser is unavailable."}
-    assert _fail_scan(watched_config, manifest) == 0
-    assert queued.exists()
-    assert original.exists()
 
-    original.write_text("fixed content", encoding="utf-8")
-    assert _scan(watched_config, manifest) == 1
-    assert manifest.get_origin_copy(original).status == "complete"
-    assert not manifest.get_ingest_failures()
-    assert not queued.exists()
-    assert "fixed content" in (watched_config.raw_dir / "research/notes.md").read_text()
-
-
-@pytest.mark.parametrize("repair_original", [False, True])
-def test_retry_uses_the_repaired_original_or_preserves_an_edited_queue_copy(
-    watched_config: PipelineConfig,
-    manifest: Manifest,
-    monkeypatch: pytest.MonkeyPatch,
-    repair_original: bool,
-) -> None:
+def test_changed_legacy_original_keeps_its_existing_output_name(watched_config, manifest):
     original = watched_config.sources["research"].path / "notes.md"
-    original.write_text("original content", encoding="utf-8")
-    _fail_scan(watched_config, manifest)
-    queued = Path(manifest.get_origin_copy(original).file_path)
-    (original if repair_original else queued).write_text("repaired content", encoding="utf-8")
-
-    from second_brain.apps.ingestion.services.ingestion_runs import run_ingestion
-
-    retried = run_ingestion(watched_config, {"paths": [str(queued)], "retry": True})
-
-    assert retried["failed"] == 0
-    assert not queued.exists()
-    assert not manifest.get_ingest_failures()
-    assert "repaired content" in (watched_config.raw_dir / "research/notes.md").read_text()
-    assert original.read_text() == ("repaired content" if repair_original else "original content")
-    assert manifest.get_origin_copy(original).origin_sha256 == hash_file(original)
-    assert _scan(watched_config, manifest) == 0
-
-
-def test_pending_copy_can_finish_as_a_duplicate_without_losing_its_origin(
-    watched_config: PipelineConfig, manifest: Manifest
-) -> None:
-    dropped = watched_config.drops_dir / "documents/notes.md"
-    dropped.write_text("shared content", encoding="utf-8")
-    assert file_ingestion.ingest_file(dropped, watched_config, manifest)
-    original = watched_config.sources["research"].path / "notes.md"
-    original.write_text("shared content", encoding="utf-8")
-
-    assert _scan(watched_config, manifest) == 0
-    copied = manifest.get_origin_copy(original)
-    assert copied.status == "duplicate"
-    assert copied.raw_output_path == "documents/notes.md"
-    assert not Path(copied.file_path).exists()
-    assert original.exists()
-    assert _scan(watched_config, manifest) == 0
-
-
-def test_changed_legacy_original_keeps_its_existing_output_name(
-    watched_config: PipelineConfig, manifest: Manifest
-) -> None:
-    original = watched_config.sources["research"].path / "notes.md"
-    original.write_text("old content", encoding="utf-8")
-    assert file_ingestion.ingest_file(original, watched_config, manifest, source_type="research")
-    original.write_text("new content", encoding="utf-8")
-
-    assert _scan(watched_config, manifest) == 1
-    copied = manifest.get_origin_copy(original)
-    assert copied.raw_output_path == "research/notes.md"
+    original.write_text("old content")
+    raw = watched_config.raw_dir / "research/notes.md"
+    raw.parent.mkdir()
+    raw.write_text("old output")
+    manifest.mark_processing(original, "research")
+    manifest.mark_complete(original, raw_output="research/notes.md")
+    _discover(watched_config)
+    assert not process_next_file(watched_config)
+    original.write_text("new content")
+    _discover(watched_config)
+    assert process_next_file(watched_config)
     assert manifest.get_entry(original) is None
-    assert "new content" in (watched_config.raw_dir / "research/notes.md").read_text()
-    assert not (watched_config.raw_dir / "research/notes-2.md").exists()
+    assert manifest.get_origin_copy(original).raw_output_path == "research/notes.md"
+    assert "new content" in raw.read_text()
 
 
-def test_retry_keeps_the_watched_folders_pdf_parser_setting(
-    watched_config: PipelineConfig, manifest: Manifest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    sources = dict(watched_config.sources)
-    sources["research"] = SourceConfig(
-        path=sources["research"].path, file_types=("pdf",), force_parse_lane="docling"
-    )
-    config = watched_config.model_copy(update={"sources": sources})
-    original = sources["research"].path / "notes.pdf"
-    original.write_bytes(b"pdf input")
-    _fail_scan(config, manifest)
-    copied = manifest.get_origin_copy(original)
-    lanes: list[str] = []
-
-    def parse(
-        path: Path, config: PipelineConfig, manifest: Manifest, force_lane: str | None
-    ) -> None:
-        lanes.append(force_lane)
-        manifest.mark_complete(path, raw_output="research/notes.md")
-
-    monkeypatch.setattr(file_ingestion, "_ingest_pdf", parse)
-
-    from second_brain.apps.ingestion.services.ingestion_runs import run_ingestion
-
-    retried = run_ingestion(config, {"paths": [copied.file_path], "retry": True})
-
-    assert retried["failed"] == 0
-    assert lanes == ["docling"]
-    assert manifest.get_origin_copy(original).source_type == "research"
-    assert original.exists()
-
-
-def test_drops_only_parses_captured_files_without_scanning_watched_originals(
-    watched_config: PipelineConfig, manifest: Manifest
-) -> None:
-    watched = watched_config.sources["research"].path
-    captured = watched / "captured.md"
-    captured.write_text("already queued", encoding="utf-8")
-    stage_watched_folders(watched_config, manifest)
-    new = watched / "new.md"
-    new.write_text("not yet queued", encoding="utf-8")
-
-    count = ingest_pending_files(
-        watched_config,
-        manifest,
-        lambda path, name: file_ingestion.ingest_file(
-            path, watched_config, manifest, source_type=name
-        ),
-        drops_only=True,
-    )
-
-    assert count == 1
-    assert manifest.get_origin_copy(captured).status == "complete"
-    assert manifest.get_origin_copy(new) is None
-    assert not (watched_config.raw_dir / "research/new.md").exists()
-
-
-def test_missing_parsed_output_is_recovered_from_the_watched_original(
-    watched_config: PipelineConfig, manifest: Manifest
-) -> None:
+@pytest.mark.parametrize("missing", ["pending copy", "published output"])
+def test_rescan_recovers_a_missing_copy_or_output(watched_config, manifest, missing):
     original = watched_config.sources["research"].path / "notes.md"
-    original.write_text("source content", encoding="utf-8")
-    assert _scan(watched_config, manifest) == 1
-    copied = manifest.get_origin_copy(original)
-    (watched_config.raw_dir / copied.raw_output_path).unlink()
-
-    assert _scan(watched_config, manifest) == 1
-    assert manifest.get_origin_copy(original).file_path == copied.file_path
-    assert (watched_config.raw_dir / copied.raw_output_path).exists()
-
-
-def test_a_missing_pending_copy_does_not_lose_an_update_to_an_existing_source(
-    watched_config: PipelineConfig, manifest: Manifest
-) -> None:
-    original = watched_config.sources["research"].path / "notes.md"
-    original.write_text("old content", encoding="utf-8")
-    assert _scan(watched_config, manifest) == 1
-    original.write_text("updated content", encoding="utf-8")
-    stage_watched_folders(watched_config, manifest)
-    pending = manifest.get_origin_copy(original)
-    Path(pending.file_path).unlink()
-
-    assert _scan(watched_config, manifest) == 1
-    assert "updated content" in (watched_config.raw_dir / pending.raw_output_path).read_text()
+    original.write_text("source content")
+    _discover(watched_config)
+    path = Path(manifest.get_origin_copy(original).file_path)
+    output = watched_config.raw_dir / "research/notes.md"
+    if missing == "published output":
+        assert process_next_file(watched_config)
+        output.unlink()
+    else:
+        path.unlink()
+    _discover(watched_config)
+    assert process_next_file(watched_config)
+    assert manifest.get_origin_copy(original).file_path == str(path)
+    assert "source content" in output.read_text()

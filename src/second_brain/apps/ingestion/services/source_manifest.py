@@ -45,7 +45,7 @@ class ManifestEntry:
     file_path: str
     sha256: str
     source_type: str
-    status: str  # pending | processing | complete | failed
+    status: str  # pending | processing | complete | duplicate | failed | removed
     parse_lane: str | None
     raw_output_path: str | None
     ingested_at: str
@@ -314,49 +314,58 @@ class Manifest:
         row = Source.objects.filter(origin_path=str(origin_path)).first()
         return _row_to_entry(row) if row is not None else None
 
-    def record_pending_copy(self, file_path: Path, origin_path: Path, source_type: str) -> None:
-        """Record a copied source before it enters parsing.
-
-        The original's captured hash remains independent of later edits to the
-        managed copy, so repairing that copy does not trigger a stale recopy.
+    def record_pending(
+        self,
+        file_path: Path,
+        source_type: str,
+        *,
+        origin_path: Path | None = None,
+        sha256: str | None = None,
+    ) -> Source:
+        """Queue a version in drops/, retaining any existing parsed-output association.
 
         Parameters
         ----------
         file_path: Path
-            The managed input under drops/.
-        origin_path: Path
-            Original file from which this version was copied.
+            Vault-owned input. Caller holds the imports lock.
         source_type: str
-            Source folder's name and parsing settings.
+            Lane used to parse the input.
+        origin_path: Path | None
+            Set only when copying from an original. Edits to the dropped copy
+            must not replace the hash used to detect changes to the original.
+        sha256: str | None
+            Hash of the dropped bytes, if already computed during discovery.
 
         Returns
         -------
-        None
+        Source
+            The pending row for this version.
         """
-        sha = hash_file(file_path)
         now = timezone.now()
+        values = {
+            "sha256": sha256 or hash_file(file_path),
+            "source_type": source_type,
+            "status": "pending",
+            "error": None,
+            "updated_at": now,
+        }
+        created = {"ingested_at": now}
         with transaction.atomic():
-            previous = self.get_entry(file_path) or self.get_entry(origin_path)
-            Source.objects.filter(pk=str(origin_path)).exclude(pk=str(file_path)).delete()
-            values = {
-                "sha256": sha,
-                "source_type": source_type,
-                "status": "pending",
-                "error": None,
-                "updated_at": now,
-                "origin_path": str(origin_path),
-                "origin_sha256": sha,
-            }
-            created = {
-                **values,
-                "ingested_at": now,
-                "parse_lane": previous.parse_lane if previous else None,
-                "raw_output": previous.raw_output_path if previous else None,
-                "content_hash": previous.content_hash if previous else None,
-            }
-            Source.objects.update_or_create(
-                pk=str(file_path), defaults=values, create_defaults=created
+            if origin_path is not None:
+                values.update(origin_path=str(origin_path), origin_sha256=values["sha256"])
+                # Older vaults keyed the row by original path instead of drop path.
+                legacy = Source.objects.filter(pk=str(origin_path)).first()
+                if legacy is not None:
+                    created.update(
+                        parse_lane=legacy.parse_lane,
+                        raw_output=legacy.raw_output,
+                        content_hash=legacy.content_hash,
+                    )
+                    legacy.delete()
+            row, _ = Source.objects.update_or_create(
+                pk=str(file_path), defaults=values, create_defaults={**values, **created}
             )
+        return row
 
     def source_stems(self, source_type: str) -> set[str]:
         """Return source names reserved by manifest records.
