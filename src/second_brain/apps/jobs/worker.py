@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import threading
+from time import monotonic
 from typing import TYPE_CHECKING
 
 import django
@@ -24,9 +25,7 @@ def run_attempt(job: Job) -> None:
     """Execute one claimed job and persist its terminal state.
 
     Expected failures retain their public reason; unexpected failures are logged
-    with a generic public error. Shutdown
-    marks unfinished work interrupted. Always clears the process job binding and
-    closes database connections.
+    with a generic public error. Shutdown marks unfinished work interrupted.
 
     Parameters
     ----------
@@ -94,6 +93,11 @@ def main() -> None:
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "second_brain.django_config.settings.runtime")
     django.setup()
     from second_brain.apps.jobs.services import job_progress, job_queue
+    from second_brain.apps.wiki.services.index_watching import (
+        SCAN_INTERVAL_SECONDS,
+        WikiIndexWatcher,
+    )
+    from second_brain.django_config.paths import get_vault_paths
     from second_brain.django_config.vault_storage import vault_lock
 
     parent_pid = int(os.environ.get("SECOND_BRAIN_WORKER_PARENT_PID", os.getppid()))
@@ -112,13 +116,23 @@ def main() -> None:
     signal.signal(signal.SIGINT, lambda *_: job_progress.request_shutdown())
     with vault_lock("worker-build", blocking=False):
         job_queue.recover_jobs()
+        index = WikiIndexWatcher()
+        paths = get_vault_paths()
+        next_scan = 0.0
         while not job_progress._shutdown:
             close_old_connections()
             job = job_queue.claim_next_job()
             if job is not None:
                 run_attempt(job)
-            else:
-                threading.Event().wait(0.5)
+                continue
+            if monotonic() >= next_scan:
+                try:
+                    index.scan(paths)
+                except Exception:
+                    logger.exception("Wiki index maintenance failed")
+                next_scan = monotonic() + SCAN_INTERVAL_SECONDS
+                continue  # A user may have submitted work during the scan.
+            threading.Event().wait(0.5)
         connections.close_all()
 
 

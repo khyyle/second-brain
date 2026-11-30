@@ -1,4 +1,4 @@
-"""Run source and wiki change detection for the backend lifetime."""
+"""Discover source files for the lifetime of the backend."""
 
 import logging
 import threading
@@ -9,7 +9,6 @@ from django.db import close_old_connections, connections
 
 from second_brain.apps.ingestion.services.source_watching import SourceWatcher
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
-from second_brain.apps.wiki.services.index_watching import WikiIndexWatcher
 
 logger = logging.getLogger(__name__)
 SCAN_INTERVAL_SECONDS = 2
@@ -18,37 +17,25 @@ SHUTDOWN_TIMEOUT_SECONDS = 10
 
 @contextmanager
 def watch_vault_changes() -> Iterator[None]:
-    """Scan sources and wiki files in a background thread until context exit.
-
-    Each pass reads current preferences. Scan failures are logged and retried on
-    the next pass, without preventing the other watcher from running. Database
-    connections belong to the scanning thread and close when it finishes.
+    """Scan watched sources with current preferences; retry failures on the next pass.
 
     Yields
     ------
     None
-        Keeps scanning active. Context exit requests a stop and waits up to ten
-        seconds for the current scan to finish.
+        Context exit requests a stop and waits up to ten seconds for the current scan.
+        The scanning thread owns and closes its database connections.
     """
     stop = threading.Event()
-    watchers = (SourceWatcher(), WikiIndexWatcher())
+    watcher = SourceWatcher()
 
     def scan() -> None:
         try:
             while not stop.wait(SCAN_INTERVAL_SECONDS):
                 close_old_connections()
                 try:
-                    config = get_pipeline_config()
+                    watcher.scan(get_pipeline_config())
                 except Exception:
-                    logger.exception("Unable to read preferences for file watching")
-                    continue
-                for watcher in watchers:
-                    if stop.is_set():
-                        break
-                    try:
-                        watcher.scan(config)
-                    except Exception:
-                        logger.exception("File scan failed in %s", type(watcher).__name__)
+                    logger.exception("Source file scan failed")
         finally:
             connections.close_all()
 
