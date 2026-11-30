@@ -60,9 +60,15 @@ def source_fingerprint(config: PipelineConfig) -> FileVersions:
     return versions
 
 
-def _discover_drop(path: Path, name: str, config: PipelineConfig, manifest: Manifest) -> None:
-    digest = hash_file(path)
+def _discover_drop(
+    path: Path, name: str, version: FileVersion, config: PipelineConfig, manifest: Manifest
+) -> None:
     entry = manifest.get_entry(path)
+    digest = hash_file(path)
+    # Finder and other external writers do not take the imports lock. Don't consume
+    # or queue a replacement based on the hash of the file it just replaced.
+    if _version(path) != version:
+        return
     if entry is not None:
         if entry.status == "removed":
             return
@@ -98,7 +104,7 @@ class SourceWatcher:
                         if path.resolve() != path or _version(path) != version:
                             continue
                         if path.is_relative_to(config.drops_dir):
-                            _discover_drop(path, name, config, manifest)
+                            _discover_drop(path, name, version, config, manifest)
                         else:
                             stage_source_copy(path, name, config, manifest)
                 except FileNotFoundError:

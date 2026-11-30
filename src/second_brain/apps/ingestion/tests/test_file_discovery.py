@@ -32,6 +32,37 @@ def test_duplicate_content_keeps_its_origin_and_consumes_redundant_copies(
     assert not process_next_file(watched_config)
 
 
+def test_replaced_drop_is_not_consumed_using_old_bytes(config, manifest, monkeypatch):
+    from second_brain.apps.ingestion.services import source_watching
+    from second_brain.file_hashing import hash_file
+
+    drop = config.drops_dir / "documents" / "note.md"
+    drop.write_text("initial")
+    watcher = SourceWatcher()
+    watcher.scan(config)
+    watcher.scan(config)
+    assert process_next_file(config)
+    drop.write_text("initial")
+    watcher.scan(config)
+
+    def replace_after_read(path):
+        digest = hash_file(path)
+        new = path.with_suffix(".replacement")
+        new.write_text("new version")
+        new.replace(path)
+        return digest
+
+    with monkeypatch.context() as patch:
+        patch.setattr(source_watching, "hash_file", replace_after_read)
+        watcher.scan(config)
+    assert drop.read_text() == "new version"
+    watcher.scan(config)
+    assert not process_next_file(config)
+    watcher.scan(config)
+    assert process_next_file(config)
+    assert "new version" in (config.raw_dir / "documents" / "note.md").read_text()
+
+
 def test_export_is_published_before_waiting_document(config, manifest):
     document = config.drops_dir / "documents/first.md"
     document.write_text("a waiting document")
