@@ -70,8 +70,8 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
                 if full
                 else find_new_sources(config)
             )
-            if config.triage.enabled:
-                sources = worthwhile_sources(config, sources)
+            # Turning off automatic classification doesn't release review or skip decisions.
+            sources = worthwhile_sources(config, sources)
             if sources and not dry_run and not preview:
                 async_to_sync(model_selection.chosen_model)(
                     config.compilation.provider, config.compilation.model

@@ -99,6 +99,22 @@ def test_local_planning_needs_no_login(api_client, staged_document, login, route
     )
 
 
+def test_build_uses_the_displayed_staged_set_after_turning_off_triage(
+    api_client, config, staged_document, triage_store
+):
+    chat = config.raw_dir / "chatgpt" / "review.md"
+    chat.parent.mkdir()
+    chat.write_text("A chat still awaiting a manual decision")
+    triage_store.record("chatgpt/review.md", "review", 0.5)
+    update_preferences({"triage": {"enabled": False}})
+    staged = [row["rel"] for row in api_client.get("/v1/state").json()["staged"]]
+    assert staged == ["documents/notes.md"]
+    response = build(api_client, {"dry_run": True})
+    assert response.status_code == 202
+    run_attempt(claim_next_job())
+    assert Job.objects.get(pk=response.json()["id"]).result["planned_sources"] == staged
+
+
 def test_no_sources_does_not_require_a_login(api_client, login):
     login["connected"] = False
     assert build(api_client).status_code == 202
