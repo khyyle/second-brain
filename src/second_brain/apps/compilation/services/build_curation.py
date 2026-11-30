@@ -8,6 +8,7 @@ from second_brain.apps.compilation.services.clustering.preview import (
     clear_preview,
 )
 from second_brain.apps.ingestion.services.triage.skipped import purge_skipped
+from second_brain.apps.library.models import Source
 from second_brain.django_config.errors import ConflictError
 from second_brain.django_config.paths import get_vault_paths
 from second_brain.django_config.vault_storage import vault_lock
@@ -74,6 +75,8 @@ def finalize_build_curation(captured_version: list | None) -> None:
             vault_lock("raw-sources", blocking=False),
             vault_lock("grouping", blocking=False),
         ):
+            if Source.objects.filter(status__in=["pending", "processing"]).exists():
+                return
             if captured_version != capture_curation_version():
                 return
             purge_skipped(paths.raw_dir)

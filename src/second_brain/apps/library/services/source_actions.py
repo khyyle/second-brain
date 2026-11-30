@@ -41,8 +41,8 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
 
     Notes
     -----
-    Removes matching Source, TriageDecision, CompiledSource, and DeferredSource rows
-    in one database transaction.
+    Removes provenance for the deleted output plus its triage and build records in
+    one transaction. A queued replacement retains its independent queue entry.
     Repeating a deletion succeeds. Shared page-cache entries and original watched
     files are preserved. A failed database write/commit restores the moved raw file.
     Filesystem/database failures propagate. This service must own the outer database
@@ -60,7 +60,10 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
             trash = checked_path(paths.data_dir, ".trash", uuid4().hex, raw_path)
             files.move(source, trash)
         # Related records use raw paths without foreign keys; delete each explicitly.
-        Source.objects.filter(raw_output=raw_path).delete()
+        sources = Source.objects.filter(raw_output=raw_path)
+        sources.filter(status__in=["complete", "duplicate"]).delete()
+        # Forget the old output, not a newer submission, failure, or removal.
+        sources.update(raw_output=None, parse_lane=None, content_hash=None)
         TriageDecision.objects.filter(raw_path=raw_path).delete()
         CompiledSource.objects.filter(raw_path=raw_path).delete()
         DeferredSource.objects.filter(raw_path=raw_path).delete()

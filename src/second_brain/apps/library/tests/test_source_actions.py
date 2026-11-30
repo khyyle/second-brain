@@ -166,6 +166,31 @@ def test_failed_commit_restores_the_raw_file(
     assert Source.objects.filter(raw_output=rel).exists()
 
 
+@pytest.mark.parametrize(
+    ("file_path", "raw_path"),
+    [("research/draft.pdf", "research/draft.md"), ("exports/archive.json", "chatgpt/chat.md")],
+)
+def test_parsing_blocks_only_its_possible_outputs(
+    api_client, config, raw_file, source_record, file_path, raw_path
+):
+    raw_file(raw_path)
+    raw_file("documents/unrelated.md")
+    source_record(raw_path, file_path=str(config.drops_dir / file_path), status="processing")
+    assert api_client.delete(f"/v1/sources?raw_path={raw_path}").status_code == 409
+    assert api_client.delete("/v1/sources?raw_path=documents/unrelated.md").status_code == 204
+
+
+def test_forgetting_previous_output_does_not_drop_a_pending_replacement(
+    api_client, config, raw_file, source_record
+):
+    rel = "documents/note.md"
+    raw_file(rel)
+    row = source_record(rel, file_path=str(config.drops_dir / rel), status="pending")
+    assert api_client.delete(f"/v1/sources?raw_path={rel}").status_code == 204
+    row.refresh_from_db()
+    assert row.status == "pending" and row.raw_output is None
+
+
 def test_recompile_clears_only_selected_build_records(
     api_client: Client, raw_file, source_record
 ) -> None:

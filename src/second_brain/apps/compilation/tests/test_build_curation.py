@@ -1,15 +1,14 @@
 """Queued builds finalize only the curation present when they were submitted."""
 
 import json
-from contextlib import nullcontext
 
 import pytest
 
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
+from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.services.job_queue import claim_next_job
 from second_brain.apps.jobs.worker import run_attempt
-from second_brain.django_config.vault_storage import vault_lock
 
 
 @pytest.fixture
@@ -43,9 +42,11 @@ def test_completed_job_cleans_only_unchanged_curation(
     elif change == "plan":
         plan.write_text(json.dumps({"groups": [], "new_preview": True}))
 
-    guard = vault_lock("imports") if change == "ingestion_active" else nullcontext()
-    with guard:
-        run_attempt(claim_next_job("build"))
+    if change == "ingestion_active":
+        drop = config.drops_dir / "chatgpt" / "archive.json"
+        drop.write_text("[]")
+        Manifest().mark_processing(drop, "chatgpt")
+    run_attempt(claim_next_job())
 
     job = Job.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
@@ -66,7 +67,7 @@ def test_planning_and_failed_jobs_preserve_curation(api_client, curation, monkey
         "/v1/builds", data={"dry_run": dry_run}, content_type="application/json"
     )
     assert response.status_code == 202
-    run_attempt(claim_next_job("build"))
+    run_attempt(claim_next_job())
     job = Job.objects.get(pk=response.json()["id"])
     assert job.status == ("succeeded" if dry_run else "failed")
     if not dry_run:
