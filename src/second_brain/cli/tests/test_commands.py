@@ -84,11 +84,13 @@ def test_import_then_forget_drop_preserves_original(cli_backend, config, tmp_pat
     submitted = cli_backend.invoke("ingest", "--path", str(original), "--json")
     assert submitted.exit_code == 0, submitted.output
     result = json.loads(submitted.output)
-    job = Job.objects.get(pk=result["job"]["id"])
-    assert job.kind == "ingest"
+    assert set(result) == {"files"}
     copied = result["files"][0]["file_path"]
     assert copied != str(original)
-    assert cli_backend.invoke("jobs", "cancel", str(job.pk)).exit_code == 0
+    listed = cli_backend.invoke("ingest")
+    assert listed.exit_code == 0, listed.output
+    assert "pending" in listed.output and copied in listed.output
+    assert json.loads(cli_backend.invoke("ingest", "--json").output) == result["files"]
 
     removed = cli_backend.invoke("forget-drop", copied)
 
@@ -96,6 +98,7 @@ def test_import_then_forget_drop_preserves_original(cli_backend, config, tmp_pat
     assert original.read_text() == "Original notes"
     assert not Path(copied).exists()
     assert list((config.data_dir / ".trash").rglob("*.md"))
+    assert cli_backend.invoke("ingest").output.strip() == "No imported files."
 
 
 def test_chatgpt_option_takes_the_export_path(cli_backend, tmp_path):
@@ -103,9 +106,8 @@ def test_chatgpt_option_takes_the_export_path(cli_backend, tmp_path):
     export.write_text("[]")
     result = cli_backend.invoke("ingest", "--chatgpt", str(export), "--json")
     assert result.exit_code == 0, result.output
-    job = Job.objects.get(pk=json.loads(result.output)["job"]["id"])
-    assert len(job.payload["paths"]) == 1
-    assert "/drops/chatgpt/" in job.payload["paths"][0]
+    (file,) = json.loads(result.output)["files"]
+    assert "/drops/chatgpt/" in file["file_path"] and file["status"] == "pending"
     assert export.read_text() == "[]"
 
 
@@ -155,7 +157,7 @@ def test_job_commands_submit_inspect_cancel_and_retry(cli_backend):
 
     shown = cli_backend.invoke("jobs", "show", job_id, "--json")
     assert json.loads(shown.output)["job"]["status"] == "queued"
-    listed = cli_backend.invoke("jobs", "list", "--lane", "build", "--status", "queued", "--json")
+    listed = cli_backend.invoke("jobs", "list", "--status", "queued", "--json")
     assert [job["id"] for job in json.loads(listed.output)["items"]] == [job_id]
     cancelled = cli_backend.invoke("jobs", "cancel", job_id)
     assert cancelled.exit_code == 0, cancelled.output
@@ -164,7 +166,7 @@ def test_job_commands_submit_inspect_cancel_and_retry(cli_backend):
     assert retried.exit_code == 0, retried.output
     retry = json.loads(retried.output)
     assert retry["id"] != job_id
-    assert retry["retry_of"] == job_id
+    assert retry["kind"] == "build"
     assert retry["status"] == "queued"
 
 
