@@ -17,6 +17,10 @@ class Migration(migrations.Migration):
             model_name="job",
             name="heartbeat_at",
         ),
+        # If this schema change is reversed, surviving jobs belong to the old build lane.
+        migrations.AlterField(
+            model_name="job", name="lane", field=models.CharField(max_length=20, default="build")
+        ),
         migrations.RemoveField(
             model_name="job",
             name="lane",
