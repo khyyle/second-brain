@@ -217,7 +217,7 @@ final class PipelineStore: ObservableObject {
         perform { try await self.api.send("/jobs/\(jobID)/cancel", method: "POST") }
     }
     func retryIngestion(_ path: String) {
-        perform { try await self.api.send("/ingestion/runs", method: "POST", body: ["file_path": path]) }
+        perform { try await self.api.send("/imports/retry", method: "POST", body: ["file_path": path]) }
     }
     func setTriage(_ path: String, decision: String) {
         perform { try await self.api.send("/triage", method: "PATCH", body: ["raw_paths": [path], "decision": decision]) }

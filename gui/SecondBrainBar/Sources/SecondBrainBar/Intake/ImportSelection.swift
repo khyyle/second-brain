@@ -30,6 +30,5 @@ enum ImportSelection {
 }
 
 struct ImportSubmission: Decodable {
-    let job: JobResponse
     let files: [ImportFile]
 }

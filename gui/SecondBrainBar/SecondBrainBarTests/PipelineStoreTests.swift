@@ -215,6 +215,39 @@ final class PipelineStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testRetrySendsTheFailedFilePathAndRefreshesItsState() async throws {
+        let path = "/vault/drops/documents/needs repair.pdf"
+        var status = "failed"
+        let harness = try APITestHarness { request -> (Int, Any) in
+            if request.httpMethod == "POST" {
+                XCTAssertEqual(request.url?.path, "/v1/imports/retry")
+                let json: Any
+                if let data = request.httpBody { json = try JSONSerialization.jsonObject(with: data) }
+                else {
+                    let stream = try XCTUnwrap(request.httpBodyStream)
+                    stream.open(); defer { stream.close() }
+                    json = try JSONSerialization.jsonObject(with: stream)
+                }
+                XCTAssertEqual(json as? [String: String], ["file_path": path])
+                status = "pending"
+                return (200, APIFixtures.importFile(path: path, status: status))
+            }
+            XCTAssertEqual(request.url?.path, "/v1/desktop-state")
+            var snapshot = APIFixtures.desktop()
+            snapshot["imports"] = [APIFixtures.importFile(path: path, status: status)]
+            return (200, snapshot)
+        }
+        let store = PipelineStore(config: harness.config, api: harness.client)
+        await store.refreshNow()
+        XCTAssertEqual(store.imports.first?.status, "failed")
+        let requeued = expectation(description: "File is waiting again")
+        let observation = store.$imports.filter { $0.first?.status == "pending" }.first().sink { _ in requeued.fulfill() }
+        defer { observation.cancel() }
+        store.retryIngestion(path)
+        await fulfillment(of: [requeued], timeout: 2)
+    }
+
+    @MainActor
     func testFailedRemovalRestoresSourceAndShowsBackendReason() async throws {
         let harness = try APITestHarness { request in
             if request.httpMethod == "DELETE" { return (409, ["detail": "A build is using this source."]) }
