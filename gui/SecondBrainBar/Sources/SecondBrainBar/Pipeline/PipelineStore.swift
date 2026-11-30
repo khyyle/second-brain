@@ -76,12 +76,18 @@ final class PipelineStore: ObservableObject {
         }
     }
 
+    private var triagePaths: Set<String> {
+        var paths = Set(state?.pendingTriage ?? [])
+        if let current = triageStatus?.current_source { paths.insert(current) }
+        return paths
+    }
+    var ingestQueueCount: Int {
+        imports.lazy.filter { $0.status == "pending" || $0.status == "processing" }.count + triagePaths.count
+    }
     var triageQueue: [QueueItem] {
         let current = triageStatus?.current_source
-        var paths = Set(state?.pendingTriage ?? [])
-        if let current { paths.insert(current) }
         let started = backendDate(triageStatus?.started_at)
-        return paths.sorted().map { path in
+        return triagePaths.sorted().map { path in
             QueueItem(id: path, displayName: (path as NSString).lastPathComponent,
                       state: path == current ? .triaging : .waiting, since: path == current ? started : nil)
         }
@@ -92,7 +98,6 @@ final class PipelineStore: ObservableObject {
     var stagedForBuild: [StagedSource] { (state?.staged ?? []).filter { $0.deferReason == nil && !isRemoving($0.id) } }
     var setAside: [StagedSource] { (state?.staged ?? []).filter { $0.deferReason != nil && !isRemoving($0.id) } }
     var builtCount: Int { state?.builtCount ?? 0 }
-    var needsReviewCount: Int { state?.needsReviewCount ?? 0 }
     var skippedCount: Int { state?.skippedCount ?? 0 }
     var stateStamp: String { state?.generatedAt ?? "" }
     var stale: Bool { state?.stale ?? false }

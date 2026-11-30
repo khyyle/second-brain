@@ -93,7 +93,7 @@ struct ContentView: View {
 
     private func tabSegment(_ t: Tab) -> some View {
         let selected = tab == t
-        let badge = badgeCount(for: t)
+        let badge = t == .ingest ? store.ingestQueueCount : 0
         let notice = t == .build ? store.buildNotice : nil
         return HStack(spacing: 4) {
             Text(t.rawValue)
@@ -104,12 +104,12 @@ struct ContentView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(notice.tint)
             }
-            if let count = badge {
-                Text("\(count)")
+            if badge > 0 {
+                Text("\(badge)")
                     .font(Theme.Font.meta(9).weight(.semibold))
-                    .foregroundStyle(Theme.Colors.accentAmber)
+                    .foregroundStyle(Theme.Colors.textSecondary)
                     .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Capsule().fill(Theme.Colors.accentAmber.opacity(0.16)))
+                    .background(Capsule().fill(Theme.Colors.textSecondary.opacity(0.14)))
             }
         }
         .frame(maxWidth: .infinity)
@@ -129,21 +129,11 @@ struct ContentView: View {
         .accessibilityLabel(tabAccessibilityLabel(t, badge: badge, notice: notice))
     }
 
-    private func tabAccessibilityLabel(_ t: Tab, badge: Int?, notice: BuildRun?) -> String {
+    private func tabAccessibilityLabel(_ t: Tab, badge: Int, notice: BuildRun?) -> String {
         var parts = [t.rawValue]
         if let notice { parts.append(notice.headline) }
-        if let badge { parts.append("\(badge) chats need review") }
+        if badge > 0 { parts.append("\(badge) \(badge == 1 ? "item" : "items") in the ingest queue") }
         return parts.joined(separator: ", ")
-    }
-
-    private func badgeCount(for tab: Tab) -> Int? {
-        switch tab {
-        case .ingest:
-            let count = store.needsReviewCount
-            return count > 0 ? count : nil
-        case .build, .domains, .overview:
-            return nil
-        }
     }
 
     @ViewBuilder

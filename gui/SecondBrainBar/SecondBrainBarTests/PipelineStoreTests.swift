@@ -188,6 +188,7 @@ final class PipelineStoreTests: XCTestCase {
         XCTAssertTrue(store.connected)
         XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state), [.processing, .waiting])
         XCTAssertEqual(store.triageQueue.map(\.state), [.triaging, .waiting])
+        XCTAssertEqual(store.ingestQueueCount, 4) // Two imports and two chats, including the active chat only once.
         XCTAssertEqual(store.triageQueue.first?.since, backendDate(APIFixtures.timestamp))
         XCTAssertEqual(store.buildingSources, ["documents/b.md"])
 
@@ -197,8 +198,16 @@ final class PipelineStoreTests: XCTestCase {
         await store.refreshNow()
         XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state), [.waiting])
         XCTAssertEqual(store.triageQueue.map(\.state), [.waiting, .waiting])
+        XCTAssertEqual(store.ingestQueueCount, 3)
         XCTAssertFalse(store.locked)
         XCTAssertNil(store.buildStatus)
+
+        state["pending_triage"] = []
+        state["needs_review"] = 2
+        snapshot["state"] = state
+        snapshot["imports"] = ["complete", "duplicate", "failed"].map { APIFixtures.importFile(status: $0) }
+        await store.refreshNow()
+        XCTAssertEqual(store.ingestQueueCount, 0)
     }
 
     @MainActor
