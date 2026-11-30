@@ -3,22 +3,29 @@
 from __future__ import annotations
 
 import logging
+import shutil
+from collections.abc import Callable
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.db import transaction
+from django.db.models import Case, QuerySet, Value, When
+from django.utils import timezone
 
+from second_brain.apps.ingestion.services.file_imports import drop_path
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.ingestion.services.source_staging import remove_drop_copy, source_name
 from second_brain.apps.jobs.outcomes import CRASH_REASON
+from second_brain.apps.library.models import Source
 from second_brain.apps.library.services.source_files import (
-    FileMoves,
     checked_path,
-    reversible_moves,
-    validate_raw_path,
+    source_locations,
 )
+from second_brain.django_config.vault_storage import vault_lock
 from second_brain.errors import SecondBrainError
+from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
 logger = logging.getLogger(__name__)
@@ -55,43 +62,187 @@ def _parse(path: Path, output: Path, config: PipelineConfig, source_type: str) -
     raise SecondBrainError(f"Unsupported file type: {suffix}.")
 
 
-def _publish(parsed: _Parsed, stage: Path, lane: str, vault: Path, moves: FileMoves) -> str:
+def _publish(parsed: _Parsed, stage: Path, lane: str, vault: Path, undo: ExitStack) -> str:
     """Publish only checked parser outputs, saving prior files for transaction rollback."""
     for md in dict.fromkeys(parsed.markdown):
         if md.parent != stage or md.suffix != ".md" or Path(lane).name != lane:
             raise SecondBrainError("The parser produced an invalid output path.")
-        validate_raw_path(f"{lane}/{md.name}")
+        active, skipped = source_locations(vault, f"{lane}/{md.name}")
+        directory = (skipped if skipped.exists() else active).parent.relative_to(vault)
         for file in (md, md.with_suffix(".json")):
             checked_path(stage, file.name)
-            dest = checked_path(vault, "raw", lane, file.name)
+            dest = checked_path(vault, str(directory), file.name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             if dest.exists():
-                moves.move(dest, stage.parent / "previous" / file.name)
-            moves.move(file, dest)
+                # Keep the old inode available for rollback without ever hiding the live file.
+                previous = stage.parent / file.name
+                previous.hardlink_to(dest)
+                undo.callback(previous.replace, dest)
+            else:
+                undo.callback(dest.unlink, missing_ok=True)
+            file.replace(dest)
     return f"{lane}/{parsed.markdown[-1].name}"
 
 
-def ingest_file(
-    file_path: Path, config: PipelineConfig, manifest: Manifest, source_type: str | None = None
-) -> bool:
-    """Parse a single selected file, recording a user-readable error on failure."""
-    if not file_path.is_file():
-        return False
-    name = source_type or source_name(file_path, config)
-    manifest.mark_processing(file_path, name)
-    lane = "chatgpt" if file_path.suffix.lower() == ".json" else name
+def _scratch(vault: Path) -> Path:
+    directory = checked_path(vault, ".backend", "parser-output", ".stage").parent
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
+
+
+def recover_files(vault: Path, *, respawn: bool) -> None:
+    """Release abandoned claims under the exclusive worker lock and discard private output.
+
+    A supervisor respawn is evidence that the previous parser died with the app still
+    running. Fail its input rather than immediately feeding it to the parser again.
+    """
+    with vault_lock("imports"):
+        Source.objects.filter(status="processing").update(
+            status="failed" if respawn else "pending",
+            error="The parser stopped unexpectedly while reading this file." if respawn else None,
+            updated_at=timezone.now(),
+        )
+    for stage in _scratch(vault).glob("attempt-*"):
+        if not stage.is_symlink() and stage.is_dir():
+            shutil.rmtree(stage)
+
+
+def _claim_next(config: PipelineConfig) -> Source | None:
+    priority = Case(When(file_path__iendswith=".json", then=Value(0)), default=Value(1))
+    with transaction.atomic():
+        pending = Source.objects.filter(
+            status="pending", file_path__startswith=f"{config.drops_dir}/"
+        )
+        row = pending.order_by(priority, "updated_at", "pk").first()
+        if row is None:
+            return None
+        row.updated_at = timezone.now()
+        claimed = pending.filter(pk=row.pk).update(
+            status="processing", error=None, updated_at=row.updated_at
+        )
+        return row if claimed else None
+
+
+_Version = tuple[int, int, int, int]
+
+
+def _version(path: Path) -> _Version:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns
+
+
+def _current_input(
+    row: Source, claim: QuerySet, before: _Version | None = None
+) -> _Version | None:
+    """Under imports, discard stale attempts, including edits not yet seen by the watcher."""
+    if not claim.exists():
+        return None
     try:
-        with TemporaryDirectory(prefix=".parse-", dir=config.data_dir) as temp:
-            stage = Path(temp) / "output"
-            parsed = _parse(file_path, stage, config, name)
-            with reversible_moves() as moves, transaction.atomic():
-                output = _publish(parsed, stage, lane, config.data_dir, moves)
-                manifest.mark_complete(file_path, parsed.lane, output, parsed.content_hash)
+        path = drop_path(row.pk)
+        version = _version(path)
+        current_hash = hash_file(path)
+        if row.sha256 == current_hash and (before is None or before == version):
+            return version
+        claim.update(status="pending", sha256=current_hash, error=None, updated_at=timezone.now())
+        return None
+    except FileNotFoundError:
+        reason = "The queued file is no longer available."
     except SecondBrainError as exc:
-        manifest.mark_failed(file_path, exc.reason)
+        reason = exc.reason
+    except OSError:
+        logger.exception("Could not read queued file %s", row.pk)
+        reason = "The queued file could not be read."
+    claim.update(status="failed", error=reason, updated_at=timezone.now())
+    return None
+
+
+def _duplicate_output(row: Source, config: PipelineConfig) -> str | None:
+    outputs = Source.objects.filter(status="complete", sha256=row.sha256).values_list(
+        "raw_output", flat=True
+    )
+    for output in outputs:
+        if output and any(path.exists() for path in source_locations(config.data_dir, output)):
+            return output
+    return None
+
+
+def _discard_consumed(path: Path, version: _Version, config: PipelineConfig) -> None:
+    # Application writers use imports. A direct replacement in Finder does not.
+    try:
+        if _version(drop_path(str(path))) == version:
+            remove_drop_copy(path, config)
+    except (OSError, SecondBrainError):
+        logger.warning("Leaving changed or inaccessible drop %s alone", path)
+
+
+def process_next_file(
+    config: PipelineConfig,
+    *,
+    on_publish: Callable[[], None] | None = None,
+    parse_context: Callable[[], AbstractContextManager] = nullcontext,
+) -> bool:
+    """Claim and attempt one pending drop; return False only when no work was claimed.
+
+    Parameters
+    ----------
+    config: PipelineConfig
+        Vault and current parser preferences.
+    on_publish: Callable | None
+        Wake triage after a committed publish in a triaged lane.
+    parse_context: Callable
+        Worker shutdown may interrupt a parser, never a filesystem commit.
+    """
+    row = _claim_next(config)
+    if row is None:
         return False
+    path = Path(row.pk)
+    claim = Source.objects.filter(
+        pk=row.pk, status="processing", sha256=row.sha256, updated_at=row.updated_at
+    )
+    before = None
+    try:
+        with vault_lock("imports"):
+            before = _current_input(row, claim)
+            if before is None:
+                return True
+            with vault_lock("raw-sources"):
+                if duplicate := _duplicate_output(row, config):
+                    claim.update(
+                        status="duplicate", raw_output=duplicate, updated_at=timezone.now()
+                    )
+                    _discard_consumed(path, before, config)
+                    return True
+
+        lane = "chatgpt" if path.suffix.lower() == ".json" else source_name(path, config)
+        with TemporaryDirectory(prefix="attempt-", dir=_scratch(config.data_dir)) as temp:
+            stage = Path(temp) / "output"
+            with parse_context():
+                parsed = _parse(path, stage, config, row.source_type)
+            with vault_lock("imports"):
+                if _current_input(row, claim, before) is None:
+                    return True
+                with vault_lock("raw-sources"), ExitStack() as undo:
+                    with transaction.atomic(durable=True):
+                        output = _publish(parsed, stage, lane, config.data_dir, undo)
+                        claim.update(
+                            status="complete",
+                            raw_output=output,
+                            parse_lane=parsed.lane,
+                            content_hash=parsed.content_hash,
+                            updated_at=timezone.now(),
+                        )
+                    undo.pop_all()
+                _discard_consumed(path, before, config)
+    except SecondBrainError as exc:
+        reason = exc.reason
     except Exception:
-        logger.exception("Failed to ingest %s", file_path)
-        manifest.mark_failed(file_path, CRASH_REASON)
-        return False
-    remove_drop_copy(file_path, config)
+        logger.exception("Failed to ingest %s", path)
+        reason = CRASH_REASON
+    else:
+        if on_publish is not None and lane in config.triage.sources:
+            on_publish()
+        return True
+    with vault_lock("imports"):
+        if _current_input(row, claim, before) is not None:
+            claim.update(status="failed", error=reason, updated_at=timezone.now())
     return True

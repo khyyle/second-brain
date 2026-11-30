@@ -1,0 +1,141 @@
+"""The claim is a version of a managed file, not permission to consume its replacement."""
+
+import pytest
+
+from second_brain.apps.ingestion.services.file_ingestion import process_next_file
+from second_brain.apps.ingestion.services.parsing import text_handler
+from second_brain.apps.ingestion.services.source_manifest import Manifest
+from second_brain.apps.library.models import Source
+from second_brain.django_config.vault_storage import vault_lock
+from second_brain.errors import SecondBrainError
+
+
+def _queue(config, name, text):
+    path = config.drops_dir / "documents" / name
+    path.write_text(text)
+    Manifest().record_pending(path, "documents")
+    return path
+
+
+def test_only_managed_copies_are_consumed(config, tmp_path):
+    original = tmp_path / "legacy.md"
+    original.write_text("do not touch the original")
+    Manifest().record_pending(original, "documents")
+    assert not process_next_file(config)
+    assert Source.objects.get().status == "pending"
+    assert original.read_text() == "do not touch the original"
+
+
+@pytest.mark.parametrize(
+    "action", ["remove", "requeue", "edit", "replace-same-bytes", "edit-then-error"]
+)
+def test_changed_claim_never_publishes_or_deletes_a_replacement(config, monkeypatch, action):
+    drop = _queue(config, "notes.md", "initial")
+    parse = text_handler.process_text_file
+
+    def change_during_parse(path, stage):
+        md = parse(path, stage)
+        assert Source.objects.get().status == "processing"
+        assert not list(config.raw_dir.rglob("*.md"))
+        with vault_lock("imports", blocking=False), vault_lock("raw-sources", blocking=False):
+            if action == "remove":
+                drop.unlink()
+                Source.objects.all().delete()
+            elif action == "requeue":
+                Manifest().record_pending(drop, "documents")
+            elif action == "replace-same-bytes":
+                replacement = drop.with_suffix(".new")
+                replacement.write_bytes(drop.read_bytes())
+                replacement.replace(drop)
+            else:
+                drop.write_text("updated")
+                if action == "edit-then-error":
+                    raise SecondBrainError("Error parsing the old version.")
+        return md
+
+    with monkeypatch.context() as patch:
+        patch.setattr(text_handler, "process_text_file", change_during_parse)
+        assert process_next_file(config)
+    assert not list(config.raw_dir.rglob("*.md"))
+    if action == "remove":
+        assert not Source.objects.exists()
+        assert not process_next_file(config)
+    else:
+        assert drop.is_file()
+        assert Source.objects.get().status == "pending"
+        assert process_next_file(config)
+        assert Source.objects.get().status == "complete"
+        assert not drop.exists()
+
+
+def test_duplicate_uses_existing_output_and_preserves_origin(config, monkeypatch, tmp_path):
+    _queue(config, "first.txt", "same bytes")
+    assert process_next_file(config)
+    other = config.drops_dir / "documents" / "other.txt"
+    other.write_text("same bytes")
+    origin = tmp_path / "original.txt"
+    Manifest().record_pending(other, "documents", origin_path=origin)
+    monkeypatch.setattr(
+        text_handler, "process_text_file", lambda *_: pytest.fail("parsed duplicate")
+    )
+
+    assert process_next_file(config)
+    row = Source.objects.get(pk=str(other))
+    assert (row.status, row.raw_output, row.origin_path) == (
+        "duplicate",
+        "documents/first.md",
+        str(origin),
+    )
+    assert not other.exists()
+    assert not process_next_file(config)
+
+
+def test_unsafe_sidecar_rolls_back_markdown_and_preserves_input(config, tmp_path):
+    drop = _queue(config, "notes.md", "new content")
+    output = config.raw_dir / "documents" / "notes.md"
+    output.parent.mkdir()
+    output.write_text("previous version")
+    target = tmp_path / "outside.json"
+    target.write_text("leave alone")
+    output.with_suffix(".json").symlink_to(target)
+
+    assert process_next_file(config)
+    assert Source.objects.get().status == "failed"
+    assert target.read_text() == "leave alone"
+    assert output.read_text() == "previous version"
+    assert drop.is_file()
+
+
+def test_exports_precede_documents_and_only_publication_wakes_triage(config):
+    import json
+
+    _queue(config, "first.txt", "document")
+    _queue(
+        config,
+        "chat.JSON",
+        json.dumps(
+            [
+                {
+                    "title": "Hello",
+                    "id": "123",
+                    "mapping": {
+                        "1": {
+                            "message": {
+                                "author": {"role": "user"},
+                                "content": {"parts": ["question"]},
+                            }
+                        }
+                    },
+                }
+            ]
+        ),
+    )
+    observed = []
+
+    def on_publish():
+        observed.append(Source.objects.get(status="complete").raw_output)
+
+    assert process_next_file(config, on_publish=on_publish)
+    assert observed == ["chatgpt/hello-123.md"]
+    assert process_next_file(config, on_publish=on_publish)
+    assert observed == ["chatgpt/hello-123.md"]
