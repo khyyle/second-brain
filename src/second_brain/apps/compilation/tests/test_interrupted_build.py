@@ -83,3 +83,22 @@ def test_retry_after_kill_preserves_unfinished_page_and_user_edits(
     result = compiler.run_compilation(config, source_paths=["a.md"], work_units=[["a.md"]])
     assert result["sources_compiled"] == 1
     assert git("log", "--oneline", "--", "concepts/partial.md") == ""
+
+
+def test_empty_build_does_not_overwrite_an_untracked_view(config: PipelineConfig) -> None:
+    from second_brain.apps.compilation.services.compiler import run_compilation
+    from second_brain.apps.wiki.services.git_history import WikiRepoError
+
+    wiki = config.wiki_dir
+    view = wiki / "_views/index.md"
+    view.write_text("My unsaved index")
+    subprocess.run(["git", "init", "-q"], cwd=wiki, check=True)
+    subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=wiki, check=True)
+    with pytest.raises(WikiRepoError, match="uncommitted"):
+        run_compilation(config, source_paths=[])
+    assert view.read_text() == "My unsaved index"
+    assert not (wiki / "_meta/topic_schema.yaml").exists()
+
+    view.unlink()
+    assert run_compilation(config, source_paths=[])["sources_compiled"] == 0
+    assert subprocess.check_output(["git", "status", "--porcelain", "-uall"], cwd=wiki) == b""

@@ -428,8 +428,8 @@ def run_compilation(
 
     from second_brain.apps.wiki.services.topic_schema import write_default_schema
 
-    if not (wiki_dir / "_meta" / "topic_schema.yaml").exists():
-        write_default_schema(wiki_dir)
+    # An interrupted unit and hand edits can coexist. Check before even rebuilding views.
+    _require_clean_wiki(wiki_dir)
 
     if source_paths is not None:
         new_sources = source_paths
@@ -438,15 +438,10 @@ def run_compilation(
     else:
         new_sources = find_new_sources(config)
 
-    if not new_sources:
-        logger.info("No new sources to compile")
-        stats = rebuild_structure(wiki_dir)
-        return {**stats, "sources_compiled": 0, **_outcome_fields(StageOutcome.OK, "")}
-
     # Triage already ran during ingestion (free, local). Catch up anything
     # still undecided, then drop review, skip, and chats that never got a
     # decision so an interrupted sort cannot reach the paid build.
-    if config.triage.enabled and source_paths is None:
+    if new_sources and config.triage.enabled and source_paths is None:
         from second_brain.apps.ingestion.services.triage.pipeline import (
             triage_pending,
             worthwhile_sources,
@@ -456,23 +451,25 @@ def run_compilation(
         triage_pending(config)
         new_sources = worthwhile_sources(config, new_sources)
 
-    if not new_sources:
-        logger.info("Nothing worthwhile to compile")
-        stats = rebuild_structure(wiki_dir)
-        return {**stats, "sources_compiled": 0, **_outcome_fields(StageOutcome.OK, "")}
+    if not (wiki_dir / "_meta" / "topic_schema.yaml").exists():
+        write_default_schema(wiki_dir)
+        if new_sources and not dry_run:
+            # The first unit needs a checkpoint to roll back to, even on an empty wiki.
+            _git_commit(wiki_dir)
 
-    logger.info("Compiling %d worthwhile sources", len(new_sources))
     summary = {"sources_compiled": 0, **_outcome_fields(StageOutcome.OK, "")}
-    if dry_run:
+    if not new_sources:
+        logger.info("No worthwhile sources to compile")
+    elif dry_run:
         logger.info("[dry-run] Would compile: %s", new_sources)
     else:
         from second_brain.apps.jobs.services.job_progress import now_iso
 
+        logger.info("Compiling %d worthwhile sources", len(new_sources))
         # The login or its models can change after the build was queued.
         model = async_to_sync(model_selection.chosen_model)(
             config.compilation.provider, config.compilation.model
         )
-        _git_commit(wiki_dir)
 
         started_at = now_iso()
         if work_units is None:
@@ -493,6 +490,20 @@ def run_compilation(
         register_domains(wiki_dir, set(stats.get("domains", {})))
         _git_commit(wiki_dir)
     return {**stats, **summary}
+
+
+def _require_clean_wiki(wiki_dir: Path) -> None:
+    """Refuse to adopt changes without knowing whether they belong to a finished unit."""
+    from second_brain.apps.wiki.services.git_history import WikiRepoError, _git
+
+    if not (wiki_dir / ".git").exists():
+        _git(wiki_dir, "init")
+    if _git(wiki_dir, "status", "--porcelain", "--untracked-files=normal"):
+        raise WikiRepoError(
+            "The wiki has uncommitted changes that may include unfinished build output. "
+            f"Review `git status -uall` in {wiki_dir}. Commit the edits you want to keep "
+            "and set the rest aside, or use `git stash -u` to save all changes before retrying."
+        )
 
 
 def _git_restore(wiki_dir: Path) -> None:
