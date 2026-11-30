@@ -87,7 +87,7 @@ def verify(app, **options):
     assert CompiledSource.objects.get().raw_path == 'documents/notes.md'
     assert DeferredSource.objects.get().retryable is True
     assert DismissedDuplicate.objects.get(pk=('a', 'b')).stem_a == 'a'
-    Job.objects.get_or_create(kind='ingest', lane='ingest')
+    Job.objects.get_or_create(kind='build', status='succeeded')
     assert Job.objects.count() == 1
     print('ADOPTION_OK')
 

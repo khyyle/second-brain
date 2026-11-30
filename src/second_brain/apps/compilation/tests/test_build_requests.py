@@ -122,7 +122,7 @@ def test_accepted_job_can_fail_later_and_reports_the_same_reason_in_logs_and_api
     job_id = response.json()["id"]
 
     login.update(change)
-    run_attempt(claim_next_job("build"))
+    run_attempt(claim_next_job())
     detail = api_client.get(f"/v1/jobs/{job_id}")
     assert detail.status_code == 200  # Successfully reading a failed job is a successful request.
     assert detail.json()["job"]["status"] == "failed"

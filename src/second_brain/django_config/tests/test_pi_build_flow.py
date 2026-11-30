@@ -80,7 +80,7 @@ async def test_sign_in_choose_a_model_build_and_find_the_page_committed(
 
     # The worker asks the queued model with the login saved now, runs the tool call the
     # model makes, and commits the page.
-    claimed = await sync_to_async(claim_next_job)("build")
+    claimed = await sync_to_async(claim_next_job)()
     assert claimed is not None and claimed.pk == job.pk
     await sync_to_async(run_attempt)(claimed)
     await job.arefresh_from_db()
