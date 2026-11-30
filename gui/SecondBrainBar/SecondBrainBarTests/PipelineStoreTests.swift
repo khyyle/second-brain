@@ -186,7 +186,7 @@ final class PipelineStoreTests: XCTestCase {
         let store = PipelineStore(config: harness.config, api: harness.client)
         await store.refreshNow()
         XCTAssertTrue(store.connected)
-        XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state.label), ["parsing", "waiting"])
+        XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state), [.processing, .waiting])
         XCTAssertEqual(store.triageQueue.map(\.state), [.triaging, .waiting])
         XCTAssertEqual(store.triageQueue.first?.since, backendDate(APIFixtures.timestamp))
         XCTAssertEqual(store.buildingSources, ["documents/b.md"])
