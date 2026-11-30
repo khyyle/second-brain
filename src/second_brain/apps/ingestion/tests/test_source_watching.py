@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from second_brain.apps.ingestion.services.file_ingestion import process_next_file
 from second_brain.apps.ingestion.services.source_watching import SourceWatcher
 from second_brain.apps.library.models import Source
 from second_brain.file_hashing import hash_file
@@ -31,28 +30,6 @@ def test_discover_changed_drops_without_retrying_unchanged_failures(config, mani
     restarted.scan(config)
     assert manifest.get_entry(path).status == "pending"
     assert manifest.get_entry(path).sha256 == hash_file(path)
-
-
-def test_running_watcher_recaptures_a_forgotten_source(watched_config, api_client):
-    original = watched_config.sources["research"].path / "paper.md"
-    original.write_text("unchanged original")
-    watcher = SourceWatcher()
-    watcher.scan(watched_config)
-    watcher.scan(watched_config)
-    assert process_next_file(watched_config)
-    assert (
-        api_client.delete(
-            "/v1/sources", query_params={"raw_path": "research/paper.md"}
-        ).status_code
-        == 204
-    )
-    assert not Source.objects.exists()
-
-    watcher.scan(watched_config)
-    files = api_client.get("/v1/imports").json()
-    assert [(Path(f["file_path"]).name, f["status"]) for f in files] == [("paper.md", "pending")]
-    assert process_next_file(watched_config)
-    assert "unchanged original" in (watched_config.raw_dir / "research/paper.md").read_text()
 
 
 def test_removed_watched_original_stays_removed_until_a_new_version(

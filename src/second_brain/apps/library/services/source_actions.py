@@ -1,6 +1,5 @@
 """Delete and restage raw sources while keeping file moves and related records consistent."""
 
-from pathlib import Path
 from uuid import uuid4
 
 from django.db import transaction
@@ -57,17 +56,11 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
         require_sources_idle([raw_path])
         active, skipped = source_locations(paths.data_dir, raw_path)
         source = active if active.exists() else skipped
-        trash = checked_path(paths.data_dir, ".trash", uuid4().hex, raw_path)
         if source.exists():
+            trash = checked_path(paths.data_dir, ".trash", uuid4().hex, raw_path)
             files.move(source, trash)
-        sources = Source.objects.filter(raw_output=raw_path)
-        if sources.exists():
-            # Parser sidecars stay in raw/ even when the Markdown is held in .skipped/.
-            # Leaving one here would reserve the old stem on the next import.
-            sidecar = checked_path(paths.data_dir, "raw", str(Path(raw_path).with_suffix(".json")))
-            if sidecar.exists():
-                files.move(sidecar, trash.with_suffix(".json"))
         # Related records use raw paths without foreign keys; delete each explicitly.
+        sources = Source.objects.filter(raw_output=raw_path)
         sources.filter(status__in=["complete", "duplicate"]).delete()
         # Forget the old output, not a newer submission, failure, or removal.
         sources.update(raw_output=None, parse_lane=None, content_hash=None)
