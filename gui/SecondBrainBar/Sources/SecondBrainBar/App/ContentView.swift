@@ -216,14 +216,14 @@ struct ContentView: View {
         }
     }
 
-    private var footer: some View {
+    var footer: some View {
         HStack(spacing: 9) {
             FooterStatus()
-                .layoutPriority(1)
             Spacer(minLength: 6)
             TextAction(title: "Reveal", help: "Show the Second Brain folder in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([config.vaultRoot])
             }
+            .fixedSize()
             IconAction(systemName: "gearshape", help: "Settings", action: openSettings)
         }
     }
