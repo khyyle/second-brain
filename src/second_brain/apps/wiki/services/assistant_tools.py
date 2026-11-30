@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.library.services.source_files import checked_path
 from second_brain.apps.wiki.services.search_index import SearchIndex
 from second_brain.apps.wiki.services.slugs import normalize_link_target, slugify
@@ -400,6 +399,9 @@ class WikiTools:
         if topic:
             frontmatter.append(f'suggested_topic: "{topic}"')
         frontmatter.append("---")
+
+        # Read-only wiki tools also run in the compiler without Django initialized.
+        from second_brain.apps.ingestion.services.source_manifest import Manifest
 
         with vault_lock("imports"):
             path = checked_path(
