@@ -8,6 +8,7 @@ from pathlib import Path
 
 from second_brain.apps.ingestion.services.parsing.parser_protocol import ParseResult
 from second_brain.django_config.vault_storage import atomic_write
+from second_brain.errors import SecondBrainError
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,15 @@ def write_parse_output(
     json_path: Path
         Path to the written JSON sidecar file.
     """
+    # Export conversation IDs contribute to the stem and come from the input file.
+    if (
+        not stem
+        or Path(stem).name != stem
+        or stem.startswith(".")
+        or "\\" in stem
+        or "\x00" in stem
+    ):
+        raise SecondBrainError("The parser produced an invalid output filename.")
     output_dir.mkdir(parents=True, exist_ok=True)
     md_path = output_dir / f"{stem}.md"
     json_path = output_dir / f"{stem}.json"

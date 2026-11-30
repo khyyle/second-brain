@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from second_brain.apps.ingestion.services.file_ingestion import ingest_file
@@ -46,3 +47,25 @@ def test_a_text_file_is_ingested_and_its_drop_copy_removed(
 
     assert (config.raw_dir / "documents" / "notes.md").is_file()
     assert not drop.exists()
+
+
+def test_invalid_export_filename_leaves_no_partial_chats(
+    config: PipelineConfig, manifest: Manifest
+) -> None:
+    drop = config.drops_dir / "chatgpt" / "chats.JSON"
+    conversation = {
+        "title": "Notes",
+        "id": "first",
+        "mapping": {
+            "node": {"message": {"author": {"role": "user"}, "content": {"parts": ["one"]}}}
+        },
+    }
+    drop.write_text(json.dumps([conversation, {**conversation, "id": "bad/path"}]))
+
+    assert not ingest_file(drop, config, manifest)
+    assert (
+        manifest.get_ingest_failures()[str(drop)]
+        == "The parser produced an invalid output filename."
+    )
+    assert not list(config.raw_dir.rglob("*.md"))
+    assert drop.exists()

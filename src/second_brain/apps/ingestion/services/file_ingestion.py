@@ -1,72 +1,91 @@
-"""Ingest one file: pick its parser, write the raw output, and record the result."""
+"""Parse one input privately. Publish its Markdown and sidecars together in the vault."""
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.db import transaction
 
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.ingestion.services.source_staging import remove_drop_copy, source_name
 from second_brain.apps.jobs.outcomes import CRASH_REASON
-from second_brain.apps.library.services.source_files import checked_path
+from second_brain.apps.library.services.source_files import (
+    FileMoves,
+    checked_path,
+    reversible_moves,
+    validate_raw_path,
+)
 from second_brain.errors import SecondBrainError
 from second_brain.pipeline_config import PipelineConfig
 
 logger = logging.getLogger(__name__)
-
 _TEXT_SUFFIXES = (".md", ".txt", ".tex")
 
 
+@dataclass(frozen=True)
+class _Parsed:
+    # Exports have many markdown files; the manifest historically names the last one.
+    markdown: list[Path]
+    lane: str
+    content_hash: str | None = None
+
+
+def _parse(path: Path, output: Path, config: PipelineConfig, source_type: str) -> _Parsed:
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        from second_brain.apps.ingestion.services.parsing.chatgpt_parser import (
+            process_chatgpt_export,
+        )
+
+        return _Parsed(process_chatgpt_export(path, output), "passthrough")
+    if suffix in _TEXT_SUFFIXES:
+        from second_brain.apps.ingestion.services.parsing.text_handler import process_text_file
+
+        return _Parsed([process_text_file(path, output)], "passthrough")
+    if suffix == ".pdf":
+        from second_brain.apps.ingestion.services.parsing.pdf_handler import process_pdf_sync
+
+        source = config.sources.get(source_type)
+        force_lane = source.force_parse_lane if source else None
+        pdf = process_pdf_sync(path, output, config, force_lane=force_lane, manifest=Manifest())
+        return _Parsed([pdf.md_path], force_lane or "auto", pdf.content_hash)
+    raise SecondBrainError(f"Unsupported file type: {suffix}.")
+
+
+def _publish(parsed: _Parsed, stage: Path, lane: str, vault: Path, moves: FileMoves) -> str:
+    """Publish only checked parser outputs, saving prior files for transaction rollback."""
+    for md in dict.fromkeys(parsed.markdown):
+        if md.parent != stage or md.suffix != ".md" or Path(lane).name != lane:
+            raise SecondBrainError("The parser produced an invalid output path.")
+        validate_raw_path(f"{lane}/{md.name}")
+        for file in (md, md.with_suffix(".json")):
+            checked_path(stage, file.name)
+            dest = checked_path(vault, "raw", lane, file.name)
+            if dest.exists():
+                moves.move(dest, stage.parent / "previous" / file.name)
+            moves.move(file, dest)
+    return f"{lane}/{parsed.markdown[-1].name}"
+
+
 def ingest_file(
-    file_path: Path,
-    config: PipelineConfig,
-    manifest: Manifest,
-    source_type: str | None = None,
+    file_path: Path, config: PipelineConfig, manifest: Manifest, source_type: str | None = None
 ) -> bool:
-    """
-    Route a single file to the appropriate parser and record the result.
-
-    A failure is recorded on the file's manifest row and does not raise, so
-    one bad file never stops the rest of a batch. Unchanged failed files wait
-    for an explicit retry; changed files are eligible on the next scan.
-
-    Parameters
-    ----------
-    file_path: Path
-        Absolute path to the file to ingest.
-    config: PipelineConfig
-        Application configuration (used for output directories).
-    manifest: Manifest
-        Ingestion manifest to record processing status.
-    source_type: str | None
-        Source label, inferred from its queue lane or watched folder when omitted.
-
-    Returns
-    -------
-    bool
-        ``True`` when the file was ingested, ``False`` when it was missing or
-        marked failed.
-    """
-    if not file_path.exists():
-        logger.warning("File not found: %s", file_path)
+    """Parse a single selected file, recording a user-readable error on failure."""
+    if not file_path.is_file():
         return False
-
-    source_type = source_type or source_name(file_path, config)
-    source = config.sources.get(source_type)
-    force_lane = source.force_parse_lane if source else None
-    manifest.mark_processing(file_path, source_type)
-
-    suffix = file_path.suffix.lower()
+    name = source_type or source_name(file_path, config)
+    manifest.mark_processing(file_path, name)
+    lane = "chatgpt" if file_path.suffix.lower() == ".json" else name
     try:
-        if suffix == ".pdf":
-            _ingest_pdf(file_path, config, manifest, force_lane)
-        elif suffix in _TEXT_SUFFIXES:
-            _ingest_text(file_path, config, manifest)
-        elif suffix == ".json":
-            _ingest_chatgpt_export(file_path, config, manifest)
-        else:
-            manifest.mark_failed(file_path, f"Unsupported file type: {suffix}.")
-            return False
+        with TemporaryDirectory(prefix=".parse-", dir=config.data_dir) as temp:
+            stage = Path(temp) / "output"
+            parsed = _parse(file_path, stage, config, name)
+            with reversible_moves() as moves, transaction.atomic():
+                output = _publish(parsed, stage, lane, config.data_dir, moves)
+                manifest.mark_complete(file_path, parsed.lane, output, parsed.content_hash)
     except SecondBrainError as exc:
         manifest.mark_failed(file_path, exc.reason)
         return False
@@ -74,60 +93,5 @@ def ingest_file(
         logger.exception("Failed to ingest %s", file_path)
         manifest.mark_failed(file_path, CRASH_REASON)
         return False
-
     remove_drop_copy(file_path, config)
     return True
-
-
-def _ingest_pdf(
-    file_path: Path, config: PipelineConfig, manifest: Manifest, force_lane: str | None
-) -> None:
-    from second_brain.apps.ingestion.services.parsing.pdf_handler import process_pdf_sync
-
-    output_dir = checked_path(
-        config.data_dir, "raw", source_name(file_path, config), ".publication"
-    ).parent
-    ingest = process_pdf_sync(
-        file_path, output_dir, config, force_lane=force_lane, manifest=manifest
-    )
-    manifest.mark_complete(
-        file_path,
-        parse_lane=force_lane or "auto",
-        raw_output=str(ingest.md_path.relative_to(config.raw_dir)),
-        content_hash=ingest.content_hash,
-    )
-    stats = ingest.cache_stats
-    if stats is not None and stats.pages_total > 0:
-        logger.info(
-            "Page cache: %d/%d hits (%d OCR'd)",
-            stats.pages_from_cache,
-            stats.pages_total,
-            stats.pages_ocrd,
-        )
-    if ingest.content_unchanged:
-        logger.info("Content unchanged; the build can skip %s", file_path.name)
-
-
-def _ingest_text(file_path: Path, config: PipelineConfig, manifest: Manifest) -> None:
-    from second_brain.apps.ingestion.services.parsing.text_handler import process_text_file
-
-    output_dir = checked_path(
-        config.data_dir, "raw", source_name(file_path, config), ".publication"
-    ).parent
-    md_path = process_text_file(file_path, output_dir)
-    manifest.mark_complete(
-        file_path, parse_lane="passthrough", raw_output=str(md_path.relative_to(config.raw_dir))
-    )
-
-
-def _ingest_chatgpt_export(file_path: Path, config: PipelineConfig, manifest: Manifest) -> None:
-    from second_brain.apps.ingestion.services.parsing.chatgpt_parser import process_chatgpt_export
-
-    for conversation in process_chatgpt_export(
-        file_path, checked_path(config.data_dir, "raw", "chatgpt", ".publication").parent
-    ):
-        manifest.mark_complete(
-            file_path,
-            parse_lane="passthrough",
-            raw_output=str(conversation.relative_to(config.raw_dir)),
-        )

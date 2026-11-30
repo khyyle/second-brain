@@ -202,7 +202,7 @@ def _resolve_conversation_files(export_path: Path) -> list[Path]:
         If *export_path* is not a ``.json`` file or a folder holding
         ``conversations.json`` or ``conversations-*.json``.
     """
-    if export_path.suffix == ".json" and export_path.is_file():
+    if export_path.suffix.lower() == ".json" and export_path.is_file():
         return [export_path]
 
     if not export_path.is_dir():
