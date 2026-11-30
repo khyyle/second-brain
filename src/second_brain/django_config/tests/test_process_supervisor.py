@@ -83,6 +83,7 @@ def test_failed_restart_is_retried_and_other_lane_survives(supervisor, caplog):
 
     with process_supervisor.supervised_processes():
         assert supervisor.popen.call_count == 6
+        assert supervisor.popen.call_args.kwargs["env"]["SECOND_BRAIN_INGEST_RESPAWN"] == "1"
         healthy.terminate.assert_not_called()
         assert "Unable to restart ingest worker" in caplog.text
 
@@ -100,11 +101,15 @@ def test_shutdown_kills_worker_that_does_not_stop(supervisor):
     assert child.wait.call_count == 2
 
 
-def test_supervisor_owns_both_model_workers_and_job_lanes(supervisor):
+def test_initial_launch_starts_file_job_and_model_workers(supervisor, monkeypatch):
+    monkeypatch.setenv("SECOND_BRAIN_INGEST_RESPAWN", "1")
     with process_supervisor.supervised_processes():
         launches = supervisor.popen.call_args_list
-        assert [launch.args[0][-2:] for launch in launches] == [
-            ["second_brain.apps.jobs.worker", "ingest"],
+        assert all(
+            "SECOND_BRAIN_INGEST_RESPAWN" not in launch.kwargs["env"] for launch in launches
+        )
+        assert [launch.args[0][2:] for launch in launches] == [
+            ["second_brain.apps.ingestion.worker"],
             ["second_brain.apps.jobs.worker", "build"],
             ["second_brain.apps.inference.worker", "generation"],
             ["second_brain.apps.inference.worker", "embedding"],
