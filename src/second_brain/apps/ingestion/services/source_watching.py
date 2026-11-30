@@ -4,6 +4,8 @@ import logging
 from pathlib import Path
 from stat import S_ISREG
 
+from django.db.models.functions import Coalesce
+
 from second_brain.apps.ingestion.services.source_manifest import Manifest, raw_output_exists
 from second_brain.apps.ingestion.services.source_staging import (
     SUPPORTED_EXTENSIONS,
@@ -11,6 +13,7 @@ from second_brain.apps.ingestion.services.source_staging import (
     source_name,
     stage_source_copy,
 )
+from second_brain.apps.library.models import Source
 from second_brain.django_config.errors import ServiceError
 from second_brain.django_config.vault_storage import vault_lock
 from second_brain.file_hashing import hash_file
@@ -91,13 +94,27 @@ class SourceWatcher:
     def scan(self, config: PipelineConfig) -> None:
         """Stage stable files individually, without waiting for unrelated writers."""
         current = source_fingerprint(config)
+        # A cached fingerprint means the original hasn't changed, not that its
+        # source still exists. Legacy rows use the original itself as file_path.
+        originals_to_recheck = {
+            str(path)
+            for (name, path), version in current.items()
+            if not path.is_relative_to(config.drops_dir)
+            and self._staged.get((name, path)) == version
+        }
+        if originals_to_recheck:
+            originals_to_recheck.difference_update(
+                Source.objects.values_list(
+                    Coalesce("origin_path", "file_path"), flat=True
+                ).iterator()
+            )
         staged = {}
         manifest = Manifest()
         for key, version in current.items():
             if self._previous.get(key) != version:
                 continue
             name, path = key
-            if self._staged.get(key) != version:
+            if self._staged.get(key) != version or str(path) in originals_to_recheck:
                 try:
                     with vault_lock("imports"):
                         # A removal or another copy can finish while we wait for the lock.
