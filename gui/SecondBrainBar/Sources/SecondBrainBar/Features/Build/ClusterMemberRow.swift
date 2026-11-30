@@ -10,6 +10,7 @@ struct ClusterMemberRow: View {
     let onRemove: () -> Void
     let onOpen: () -> Void
     @State private var hovering = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @EnvironmentObject private var store: PipelineStore
 
     var body: some View {
@@ -21,7 +22,7 @@ struct ClusterMemberRow: View {
                 .lineLimit(1).truncationMode(.middle)
                 .openableTitle(cleanName(member.rel))
             Spacer(minLength: 6)
-            if hovering {
+            if hovering || (voiceOver && !store.locked) {
                 HoverIcon(
                     systemName: excluded ? "arrow.uturn.left.circle" : "arrow.up.right.circle",
                     help: excluded ? "Put back in this group"
@@ -31,7 +32,7 @@ struct ClusterMemberRow: View {
                 .disabled(store.locked)
                 HoverIcon(
                     systemName: "xmark.circle.fill",
-                    help: "Remove from staging (moves the file to Trash)",
+                    help: "Remove \(cleanName(member.displayName)) from staging (moves the file to Trash)",
                     action: onRemove
                 )
                 .disabled(store.locked)

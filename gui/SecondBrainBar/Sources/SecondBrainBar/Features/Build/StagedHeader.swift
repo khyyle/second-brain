@@ -2,8 +2,7 @@ import SwiftUI
 
 /// "Staged for build" heading. The first row names the model the build uses. The
 /// second shows the estimated cost beside the Group and Build actions, and is hidden
-/// while a build or grouping runs. The rows below leave an unknown cost blank; this
-/// line says so once.
+/// while a build or grouping runs.
 struct StagedHeader: View {
     let cost: Double?
     let sourceCount: Int
@@ -25,7 +24,6 @@ struct StagedHeader: View {
         if canPreview {
             text += " 'Group' bundles related conversations to avoid creating duplicate Second Brain entries."
         }
-        text += " The cost is a rough upper bound."
         return text
     }
 

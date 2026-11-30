@@ -3,7 +3,6 @@ import SwiftUI
 /// One source waiting to be compiled; hover to un-ingest it.
 struct StagedRow: View {
     let name: String
-    let costText: String
     var deferReason: String? = nil
     var onRetry: (() -> Void)? = nil
     var isChat: Bool = false
@@ -12,6 +11,7 @@ struct StagedRow: View {
     let onOpen: () -> Void
     let onRemove: () -> Void
     @State private var hovering = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @EnvironmentObject private var store: PipelineStore
 
     var body: some View {
@@ -51,13 +51,9 @@ struct StagedRow: View {
                 )
             }
             Spacer(minLength: 6)
-            TrailingReserve(hovering: hovering) {
+            TrailingReserve(hovering: hovering || (voiceOver && !store.locked)) {
                 if isBuilding {
                     BuildElapsed()
-                } else {
-                    Text(costText)
-                        .font(Theme.Font.meta(9.5))
-                        .foregroundStyle(Theme.Colors.textTertiary)
                 }
             } hover: {
                 HStack(spacing: 4) {
@@ -74,7 +70,7 @@ struct StagedRow: View {
                             .disabled(store.locked)
                     }
                     HoverIcon(systemName: "xmark.circle.fill",
-                              help: "Remove source (moves the raw file to Trash)",
+                              help: "Remove \(cleanName(name)) from staging (moves the raw file to Trash)",
                               action: onRemove)
                         .disabled(store.locked)
                 }
