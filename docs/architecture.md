@@ -56,7 +56,7 @@ Bulk chat history is noisy. Conversations can be small talk, one-off lookups, or
 
 By default, only imported ChatGPT conversations are triaged. Other documents are staged immediately after parsing. Chats marked review are copied into `~/second-brain/inbox/` and wait for a Keep or Skip decision.
 
-When triage is enabled, chats awaiting a decision are left out of builds. If local inference stops responding, triage stops and the remaining chats wait to be triaged on the next run, and a chat the model can't score goes to review for you to decide.
+When triage is enabled, chats awaiting a decision are left out of builds. If local inference stops responding, the worker leaves those chats undecided and retries with backoff. Parsing and building can continue meanwhile. A chat the model can't score goes to review for you to decide.
 
 ### Compile
 
