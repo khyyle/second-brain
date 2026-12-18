@@ -9,6 +9,7 @@ from second_brain.apps.jobs.services.job_queue import claim_next_job, recover_jo
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("config")
 def test_upgrade_keeps_build_history_and_queued_preview() -> None:
     before = [("jobs", "0002_job_heartbeat_at_job_progress")]
     history = Job.objects.create(kind="preview", status="succeeded")

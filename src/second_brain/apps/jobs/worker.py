@@ -11,7 +11,7 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 import django
-from django.db import close_old_connections, connections
+from django.db import close_old_connections, connections, transaction
 from django.utils import timezone
 from pydantic_core import to_jsonable_python
 
@@ -36,6 +36,7 @@ def run_attempt(job: Job) -> None:
     -------
     None
     """
+    from second_brain.apps.compilation.services.build_snapshots import discard_snapshot
     from second_brain.apps.jobs.models import Job
     from second_brain.apps.jobs.services import job_progress
     from second_brain.apps.jobs.services.job_execution import execute_job
@@ -63,12 +64,14 @@ def run_attempt(job: Job) -> None:
             error = (
                 "The backend stopped during this attempt. Review completed work before retrying."
             )
-        Job.objects.filter(pk=job.pk, status=Job.Status.RUNNING).update(
+        finished = Job.objects.filter(pk=job.pk, status=Job.Status.RUNNING).update(
             status=terminal,
             result=result,
             error=error,
             finished_at=timezone.now(),
         )
+        if finished:
+            transaction.on_commit(lambda: discard_snapshot(job.pk))
         if terminal in {Job.Status.FAILED, Job.Status.INTERRUPTED}:
             logger.warning("Job %s (%s) %s: %s", job.pk, job.kind, terminal, error)
         else:

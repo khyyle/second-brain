@@ -17,6 +17,8 @@ When you preview a grouping, the proposed grouping is written as two JSON files 
 3. By default, ChatGPT conversations go through triage and other documents skip this step. Triage records a Keep, Review, or Skip decision; chats marked for review are copied into `inbox/`.
 4. A build captures eligible Markdown and preferences when submitted. The agent writes wiki pages from those copies, records the compiled versions, and makes a wiki commit. A changed parsed version is eligible for a later build.
 
+Builds and grouping previews read private Markdown copies in `.backend/jobs/<id>/raw/`. The backend removes those copies when the run finishes, fails or stops. If it crashes or can't remove a copy, the build worker checks for leftovers the next time it starts. The run history and source hashes stay in `manifest.db`. Retry takes a new snapshot of the sources and settings you have now.
+
 ## How the wiki is versioned
 
 The wiki directory is its own git repository. The first build runs `git init` if needed, and the pipeline manages the history from there.

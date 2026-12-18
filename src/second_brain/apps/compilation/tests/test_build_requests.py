@@ -129,7 +129,7 @@ def test_no_sources_does_not_require_a_login(api_client, login):
     ],
 )
 def test_accepted_job_can_fail_later_and_reports_the_same_reason_in_logs_and_api(
-    api_client, staged_document, login, caplog, change, reason
+    api_client, config, staged_document, login, caplog, change, reason
 ):
     # A saved login allows acceptance without contacting the provider. Removing it
     # or its model before the worker starts must still fail the accepted job.
@@ -143,6 +143,8 @@ def test_accepted_job_can_fail_later_and_reports_the_same_reason_in_logs_and_api
     assert detail.status_code == 200  # Successfully reading a failed job is a successful request.
     assert detail.json()["job"]["status"] == "failed"
     assert detail.json()["job"]["error"] == reason
+    assert not (config.data_dir / ".backend/jobs" / job_id).exists()
+    assert staged_document.is_file()
     assert f"Job {job_id} (build) failed: {reason}" in caplog.text
     snapshot = api_client.get("/v1/desktop-state").json()
     assert snapshot["jobs"][0]["job"]["error"] == reason

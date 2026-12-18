@@ -165,17 +165,27 @@ def test_build_captures_bytes_and_preferences_before_worker_runs(api_client, con
     run_attempt(job_queue.claim_next_job())
     job.refresh_from_db()
     assert job.status == "succeeded", job.error
+    assert not captured.exists()
+    assert source.read_text() == "version two"
 
 
-def test_queued_cancellation_and_retry_create_distinct_attempts(api_client):
+def test_queued_cancellation_and_retry_create_distinct_attempts(api_client, config):
+    source = config.raw_dir / "documents/a.md"
+    source.parent.mkdir()
+    source.write_text("original")
+    snapshots = config.data_dir / ".backend/jobs"
     response = send(api_client, "post", "/builds", {"dry_run": True})
     first_id = response.json()["id"]
+    assert (snapshots / first_id / "raw/documents/a.md").read_text() == "original"
     assert send(api_client, "post", f"/jobs/{first_id}/cancel", {}).json()["status"] == "cancelled"
+    assert not (snapshots / first_id).exists()
+    source.write_text("revised")
     assert job_queue.claim_next_job() is None
     retried = send(api_client, "post", f"/jobs/{first_id}/retry", {})
     assert retried.status_code == 202, retried.content
     assert retried.json()["id"] != first_id
     assert retried.json()["status"] == "queued"
+    assert (snapshots / retried.json()["id"] / "raw/documents/a.md").read_text() == "revised"
     assert Job.objects.get(pk=first_id).status == "cancelled"
 
 

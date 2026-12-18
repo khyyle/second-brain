@@ -130,7 +130,9 @@ An input file's manifest row is its queue entry. The parse worker takes one `pen
 
 Builds and grouping previews have a different lifetime: each request creates one job with captured inputs, settings, progress and an outcome. Stop acts on that run. A quit interrupts it rather than starting more provider work without asking.
 
-Before queueing a build, the backend copies its selected Markdown into `.backend/jobs/<job-id>/raw/` and saves the current preferences with the job. Later file and settings changes cannot alter that attempt's inputs. `.clusters.json` stores the grouping preview; `.cluster-overrides.json` stores excluded sources and groups chosen for splitting.
+Before queueing a build or grouping preview, the backend copies the selected Markdown into `.backend/jobs/<job-id>/raw/` and saves the current preferences with the job. Later edits cannot alter that attempt's inputs. The backend keeps the job record but [removes the copies](lifecycle.md#the-life-of-a-source) once the attempt ends.
+
+`.clusters.json` stores the grouping preview. `.cluster-overrides.json` stores excluded sources and groups chosen for splitting.
 
 Saving settings creates (when absent) or updates `<vault>/config.yaml`, which the backend reads preferences from. These preferences default to the values in `pipeline_config.py`. The vault location can optionally be changed via the environment variable `SECOND_BRAIN_VAULT` (see [Run locally](../CONTRIBUTING.md#run-locally)).
 

@@ -24,6 +24,7 @@ from second_brain.errors import SecondBrainError
         ),
     ],
 )
+@pytest.mark.usefixtures("config")
 def test_failure_is_persisted_and_logged(active_job, monkeypatch, caplog, failure, reason):
     def fail(_):
         raise failure

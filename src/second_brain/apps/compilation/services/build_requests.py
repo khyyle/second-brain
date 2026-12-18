@@ -1,12 +1,12 @@
 """Capture build inputs at request time"""
 
 import json
-import shutil
 from uuid import uuid4
 
 from asgiref.sync import async_to_sync
 
 from second_brain.apps.compilation.services.build_curation import capture_curation_version
+from second_brain.apps.compilation.services.build_snapshots import discard_snapshot, snapshot_dir
 from second_brain.apps.compilation.services.clustering import preview as clustering
 from second_brain.apps.compilation.services.staging import find_new_sources
 from second_brain.apps.ingestion.services.triage.pipeline import worthwhile_sources
@@ -45,8 +45,8 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
 
     Notes
     -----
-    Inputs are copied before the job row becomes visible. An unsuccessful enqueue
-    removes the copies. Crash-orphaned directories are harmless and retained for review.
+    Inputs are copied before the job row becomes visible. The worker reclaims
+    abandoned copies on startup under the same lock used here for capture.
     Builds with eligible inputs check before enqueueing that a provider login is saved
     and offers the chosen model. This does not contact the provider or prove the login
     works. The worker checks again at execution time; secrets are never captured with
@@ -55,10 +55,10 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
     preferences = get_preferences().model_dump(mode="json")
     config = get_pipeline_config(preferences)
     job_id = uuid4()
-    root = get_vault_paths().backend_dir / "jobs" / str(job_id) / "raw"
-    root.mkdir(parents=True, mode=0o700)
-    try:
-        with vault_lock("raw-sources"), vault_lock("grouping"):
+    with vault_lock("raw-sources"), vault_lock("grouping"):
+        root = snapshot_dir(job_id)
+        root.mkdir(parents=True, mode=0o700)
+        try:
             sources = (
                 sorted(
                     str(path.relative_to(config.raw_dir))
@@ -99,9 +99,9 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
                 snapshot=preferences,
                 job_id=job_id,
             )
-    except BaseException:
-        shutil.rmtree(root.parent)
-        raise
+        except BaseException:
+            discard_snapshot(job_id)
+            raise
 
 
 def get_grouping() -> dict | None:

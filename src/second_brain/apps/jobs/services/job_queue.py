@@ -6,6 +6,10 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from second_brain.apps.compilation.services.build_snapshots import (
+    discard_snapshot,
+    prune_snapshots,
+)
 from second_brain.apps.jobs.models import Job
 from second_brain.apps.preferences.services.user_settings import get_preferences
 from second_brain.django_config.errors import ConflictError, NotFoundError, ServiceError
@@ -88,9 +92,11 @@ def cancel(job_id: UUID) -> Job:
     with transaction.atomic():
         job = get_job(job_id)
         if job.status == Job.Status.QUEUED:
-            Job.objects.filter(pk=job_id, status=Job.Status.QUEUED).update(
+            cancelled = Job.objects.filter(pk=job_id, status=Job.Status.QUEUED).update(
                 status=Job.Status.CANCELLED, cancel_requested=True, finished_at=timezone.now()
             )
+            if cancelled:
+                transaction.on_commit(lambda: discard_snapshot(job.pk))
         elif job.status == Job.Status.RUNNING:
             Job.objects.filter(pk=job_id, status=Job.Status.RUNNING).update(cancel_requested=True)
         return get_job(job_id)
@@ -125,10 +131,12 @@ def interrupt_queued_builds() -> int:
 
 def recover_jobs() -> int:
     """Interrupt abandoned runs on worker respawn, not new requests from this session."""
-    return Job.objects.filter(status=Job.Status.RUNNING).update(
+    interrupted = Job.objects.filter(status=Job.Status.RUNNING).update(
         status=Job.Status.INTERRUPTED,
         finished_at=timezone.now(),
         error=(
             "The worker stopped before this attempt finished. Review its progress before retrying."
         ),
     )
+    transaction.on_commit(prune_snapshots)
+    return interrupted
