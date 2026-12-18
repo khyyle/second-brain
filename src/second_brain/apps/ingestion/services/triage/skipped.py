@@ -10,8 +10,6 @@ import logging
 import shutil
 from pathlib import Path
 
-from second_brain.apps.library.models import TriageDecision
-
 logger = logging.getLogger(__name__)
 
 SKIPPED_DIRNAME = ".skipped"
@@ -19,6 +17,9 @@ SKIPPED_DIRNAME = ".skipped"
 
 def unconfirmed_skips(raw_dir: Path) -> list[str]:
     """Find chats moved into holding before a crash rolled back their skip verdict."""
+    # Standalone wiki tools import SKIPPED_DIRNAME before Django is initialized.
+    from second_brain.apps.library.models import TriageDecision
+
     held = raw_dir / SKIPPED_DIRNAME
     if held.is_symlink() or not held.is_dir():
         return []
