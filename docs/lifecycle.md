@@ -25,6 +25,8 @@ A build creates checkpoints as it makes progress. When the compilation agent fin
 
 Each checkpoint stages the whole wiki tree and is skipped when nothing changed. This has one consequence worth knowing: hand edits left uncommitted in the wiki are swept into the next build's checkpoint. They are preserved, not lost, but they will sit under an automatic commit message instead of one of your own. Commit by hand first if you want those edits separated. Overall, the wiki history is a local chain of checkpoints that can be inspected and rolled back with the [wiki maintenance commands](cli.md#wiki-maintenance).
 
+On relaunch, a build that was running or still waiting to start requires another press of **Build wiki**. Queued local previews and dry runs can proceed automatically.
+
 If the worker is killed in the middle of a build unit, its uncommitted changes may sit alongside edits you made yourself. In that case, the next build will stop before making a provider call or touching those edits. Inspect `git status -uall` in the wiki directory, commit what you want to keep or set it aside with `git stash -u`, then press Build again. Completed source versions stay recorded.
 
 ## Upgrading from ingest jobs

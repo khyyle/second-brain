@@ -86,6 +86,37 @@ runpy.run_path({str(start)!r}, run_name='__main__')
             assert server["reload"] is False
 
 
+def test_relaunch_interrupts_queued_provider_work(backend_env: dict[str, str]) -> None:
+    Path(backend_env["SECOND_BRAIN_VAULT"]).mkdir()
+    script = """
+import django
+from django.core.management import call_command
+from unittest.mock import patch
+
+django.setup()
+from second_brain.apps.jobs.models import Job
+from second_brain.django_config.server import main
+
+call_command('migrate', verbosity=0)
+build = Job.objects.create(kind='build', payload={'dry_run': False, 'sources': ['docs/a.md']})
+legacy = Job.objects.create(kind='build', payload={'sources': ['docs/b.md']})
+plan = Job.objects.create(kind='build', payload={'dry_run': True})
+preview = Job.objects.create(kind='preview')
+
+def before_workers():
+    for job in (build, legacy, plan, preview):
+        job.refresh_from_db()
+    assert build.status == legacy.status == 'interrupted'
+    assert build.finished_at and build.error
+    assert plan.status == preview.status == 'queued'
+    raise SystemExit(0)
+
+with patch('second_brain.django_config.process_supervisor.supervised_processes', before_workers):
+    main()
+"""
+    subprocess.run([sys.executable, "-c", script], env=backend_env, check=True, timeout=30)
+
+
 def test_startup_refuses_an_unrecognized_legacy_database(backend_env: dict[str, str]) -> None:
     vault = Path(backend_env["SECOND_BRAIN_VAULT"])
     vault.mkdir()

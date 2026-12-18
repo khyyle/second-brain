@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from second_brain.apps.jobs.models import Job
@@ -109,8 +110,21 @@ def retry(job_id: UUID) -> Job:
     )
 
 
+def interrupt_queued_builds() -> int:
+    """Expire provider work from the previous app session before accepting new requests."""
+    return Job.objects.filter(
+        Q(payload__dry_run=False) | Q(payload__dry_run__isnull=True),
+        kind="build",
+        status=Job.Status.QUEUED,
+    ).update(
+        status=Job.Status.INTERRUPTED,
+        finished_at=timezone.now(),
+        error="The backend stopped before this build started. Press Build to try again.",
+    )
+
+
 def recover_jobs() -> int:
-    """Interrupt abandoned runs under the build-worker lock. Leave queued jobs alone."""
+    """Interrupt abandoned runs on worker respawn, not new requests from this session."""
     return Job.objects.filter(status=Job.Status.RUNNING).update(
         status=Job.Status.INTERRUPTED,
         finished_at=timezone.now(),
