@@ -7,7 +7,10 @@ from pathlib import Path
 import pytest
 
 from second_brain.apps.compilation.services.build_records import BuildStore
-from second_brain.apps.ingestion.services.source_manifest import Manifest
+from second_brain.apps.ingestion.services.file_ingestion import process_next_file
+from second_brain.apps.ingestion.services.source_manifest import Manifest, raw_output_exists
+from second_brain.apps.library.models import Source
+from second_brain.pipeline_config import PipelineConfig
 
 
 @pytest.fixture
@@ -16,29 +19,6 @@ def sample_file(tmp_path: Path) -> Path:
     p = tmp_path / "sample.pdf"
     p.write_bytes(b"%PDF-1.4\n% sample content\n")
     return p
-
-
-def test_mark_duplicate_records_terminal_state(manifest: Manifest, tmp_path: Path) -> None:
-    original = tmp_path / "original.md"
-    original.write_text("same bytes", encoding="utf-8")
-    manifest.mark_processing(original, "research-papers")
-    manifest.mark_complete(original, raw_output="research-papers/original.md")
-
-    copy = tmp_path / "copy.md"
-    copy.write_text("same bytes", encoding="utf-8")
-    manifest.mark_duplicate(copy, "documents")
-
-    # Terminal: the duplicate no longer needs processing, and re-marking is a no-op.
-    assert manifest.needs_processing(copy) is False
-    manifest.mark_duplicate(copy, "documents")
-    entry = manifest.get_entry(copy)
-    assert entry is not None
-    assert entry.status == "duplicate"
-    assert entry.raw_output_path == "research-papers/original.md"
-
-    # Editing the copy makes it real new content again.
-    copy.write_text("different bytes", encoding="utf-8")
-    assert manifest.needs_processing(copy) is True
 
 
 def test_page_cache_round_trip(manifest: Manifest) -> None:
@@ -77,80 +57,17 @@ def test_page_cache_size(manifest: Manifest) -> None:
     assert manifest.page_cache_size() == 2
 
 
-def test_content_hash_round_trip(manifest: Manifest, sample_file: Path) -> None:
-    """mark_complete should persist content_hash and get_content_hash should read it."""
-    manifest.mark_processing(sample_file, "research_papers")
-    manifest.mark_complete(
-        sample_file,
-        parse_lane="docling",
-        raw_output="research_papers/sample.md",
-        content_hash="c" * 64,
-    )
+def test_reads_previously_published_content_hash(manifest: Manifest, sample_file: Path) -> None:
+    row = manifest.record_pending(sample_file, "research_papers")
+    Source.objects.filter(pk=row.pk).update(status="complete", content_hash="c" * 64)
 
     assert manifest.get_content_hash(sample_file) == "c" * 64
 
 
 def test_content_hash_default_none(manifest: Manifest, sample_file: Path) -> None:
     """A newly-tracked file with no content_hash should report None."""
-    manifest.mark_processing(sample_file, "research_papers")
+    manifest.record_pending(sample_file, "research_papers")
     assert manifest.get_content_hash(sample_file) is None
-
-
-def test_content_hash_preserved_on_partial_complete(manifest: Manifest, sample_file: Path) -> None:
-    """Re-marking complete without supplying content_hash must not overwrite a stored value."""
-    manifest.mark_processing(sample_file, "research_papers")
-    manifest.mark_complete(
-        sample_file,
-        parse_lane="docling",
-        raw_output="research_papers/sample.md",
-        content_hash="d" * 64,
-    )
-    manifest.mark_complete(
-        sample_file,
-        parse_lane="docling",
-        raw_output="research_papers/sample.md",
-        content_hash=None,
-    )
-
-    assert manifest.get_content_hash(sample_file) == "d" * 64
-
-
-def test_identical_content_at_new_path_is_skipped(manifest: Manifest, tmp_path: Path) -> None:
-    """A duplicate file (same bytes, different name) should not need processing."""
-    original = tmp_path / "paper.pdf"
-    original.write_bytes(b"%PDF-1.4 identical bytes")
-    manifest.mark_processing(original, "documents")
-    manifest.mark_complete(original, parse_lane="docling", raw_output="documents/paper.md")
-
-    duplicate = tmp_path / "paper-1.pdf"
-    duplicate.write_bytes(b"%PDF-1.4 identical bytes")
-
-    assert manifest.needs_processing(duplicate) is False
-
-
-def test_different_content_at_new_path_still_processed(manifest: Manifest, tmp_path: Path) -> None:
-    """A genuinely different file must still be processed even if a name is similar."""
-    original = tmp_path / "paper.pdf"
-    original.write_bytes(b"%PDF-1.4 original")
-    manifest.mark_processing(original, "documents")
-    manifest.mark_complete(original, parse_lane="docling", raw_output="documents/paper.md")
-
-    different = tmp_path / "paper-1.pdf"
-    different.write_bytes(b"%PDF-1.4 a totally different document")
-
-    assert manifest.needs_processing(different) is True
-
-
-def test_duplicate_of_incomplete_is_still_processed(manifest: Manifest, tmp_path: Path) -> None:
-    """Cross-path skip only applies once the first copy actually completed."""
-    original = tmp_path / "paper.pdf"
-    original.write_bytes(b"same bytes")
-    manifest.mark_processing(original, "documents")  # processing, not complete
-
-    duplicate = tmp_path / "paper-1.pdf"
-    duplicate.write_bytes(b"same bytes")
-
-    assert manifest.needs_processing(duplicate) is True
 
 
 def test_remove_entries_deletes_rows(manifest: Manifest, tmp_path: Path) -> None:
@@ -159,8 +76,8 @@ def test_remove_entries_deletes_rows(manifest: Manifest, tmp_path: Path) -> None
     b = tmp_path / "b.pdf"
     a.write_bytes(b"a")
     b.write_bytes(b"b")
-    manifest.mark_processing(a, "documents")
-    manifest.mark_processing(b, "documents")
+    manifest.record_pending(a, "documents")
+    manifest.record_pending(b, "documents")
 
     deleted = manifest.remove_entries([a])
 
@@ -174,37 +91,33 @@ def test_remove_entries_empty_is_noop(manifest: Manifest) -> None:
 
 
 def test_ingesting_a_source_does_not_mark_it_compiled(
-    manifest: Manifest, build_store: BuildStore, sample_file: Path
+    manifest: Manifest, build_store: BuildStore, config: PipelineConfig
 ) -> None:
-    manifest.mark_processing(sample_file, "documents")
-    manifest.mark_complete(sample_file, parse_lane="docling", raw_output="documents/sample.md")
-
+    file = config.drops_dir / "documents" / "sample.md"
+    file.write_text("Ready for a build")
+    manifest.record_pending(file, "documents")
+    assert process_next_file(config)
+    assert manifest.get_entry(file).status == "complete"
     assert build_store.get_compiled() == {}
 
 
 def test_failure_reason_is_kept_until_the_file_is_retried(
     manifest: Manifest, sample_file: Path
 ) -> None:
-    manifest.mark_processing(sample_file, "documents")
-    manifest.mark_failed(sample_file, "Chandra failed on page 3")
+    row = manifest.record_pending(sample_file, "documents")
+    Source.objects.filter(pk=row.pk).update(status="failed", error="Chandra failed on page 3")
 
     assert manifest.get_ingest_failures() == {str(sample_file): "Chandra failed on page 3"}
 
-    manifest.mark_processing(sample_file, "documents")
+    manifest.record_pending(sample_file, "documents")
 
     assert manifest.get_ingest_failures() == {}
 
 
-def test_an_unchanged_file_whose_output_is_held_as_skipped_is_not_reprocessed(
-    manifest: Manifest, tmp_path: Path
-) -> None:
+def test_raw_output_exists_in_skipped_holding(tmp_path: Path) -> None:
     raw_dir = tmp_path / "raw"
     held = raw_dir / ".skipped" / "chatgpt" / "thanks.md"
     held.parent.mkdir(parents=True)
     held.write_text("thanks", encoding="utf-8")
-    export = tmp_path / "conversations.json"
-    export.write_text("[]", encoding="utf-8")
-    manifest.mark_processing(export, "chatgpt")
-    manifest.mark_complete(export, parse_lane="passthrough", raw_output="chatgpt/thanks.md")
 
-    assert manifest.needs_processing(export, raw_dir) is False
+    assert raw_output_exists(raw_dir, "chatgpt/thanks.md")

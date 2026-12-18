@@ -43,13 +43,13 @@ uv run second-brain mcp install --target chatgpt-desktop
 uv run second-brain mcp install --target cursor
 ```
 
-Ingest any modified or new files in the `drops` folder or any watched folder:
+List imports and their current state. The worker picks up files automatically; you do not need to request a scan:
 
 ```bash
 uv run second-brain ingest
 ```
 
-Ingestion and build commands return a queued job immediately. Inspect its outcome with `status` or its job ID:
+Imports return file records rather than a job ID. Build and grouping-preview commands still return jobs. Inspect, stop or retry those runs with:
 
 ```bash
 uv run second-brain status

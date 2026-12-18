@@ -3,11 +3,9 @@
 from dataclasses import asdict
 from pathlib import Path
 
-from second_brain.apps.jobs.services.automatic_jobs import schedule_for_file_change
 from second_brain.apps.library.services.source_files import checked_path
 from second_brain.apps.wiki.services import health, wiki_structure
 from second_brain.apps.wiki.services.duplicate_dismissals import DuplicateStore
-from second_brain.apps.wiki.services.index_watching import wiki_fingerprint
 from second_brain.apps.wiki.services.search_index import SearchIndex
 from second_brain.django_config.errors import NotFoundError, ServiceError
 from second_brain.django_config.paths import get_vault_paths
@@ -129,9 +127,9 @@ def wiki_health() -> dict:
 
 
 def refresh_index(config: PipelineConfig) -> None:
-    """Reconcile keyword and link indexes, then queue an embedding pass.
+    """Publish current keyword and link data before a wiki writer releases its lock.
 
-    Does not request embeddings directly. Leaves an existing queued index job in place.
+    Changed pages remain pending in search.db for the background embedder.
 
     Parameters
     ----------
@@ -142,6 +140,4 @@ def refresh_index(config: PipelineConfig) -> None:
     -------
     None
     """
-    version = wiki_fingerprint(config.wiki_dir)
     SearchIndex(config.search_db_path).sync_from_wiki(config.wiki_dir)
-    schedule_for_file_change("index", observed_inputs=version, queue_after_running=True)

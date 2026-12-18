@@ -6,8 +6,6 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from django.utils import timezone
-
 from second_brain.apps.jobs.models import Job
 
 _job_id = None
@@ -24,10 +22,9 @@ class PipelineStatus:
         Whether progress is active. False retains the last counters and costs;
         it does not distinguish success, failure, and cancellation.
     phase: str
-        Stage reporting progress, such as ingest, triage, compile, or grouping.
+        Stage reporting progress, such as compilation or grouping.
     current: int
         Work items accounted for in this phase, excluding the item in progress.
-        Ingestion counts successfully processed files.
     total: int
         Work items in the phase; zero for stages without per-item progress.
     updated_at: str
@@ -39,9 +36,6 @@ class PipelineStatus:
     current_sources: tuple[str, ...]
         Paths relative to raw/ for the sources currently being processed;
         empty when individual sources are not reported.
-    queued_sources: tuple[str, ...]
-        Paths relative to raw/ waiting after the current sources; empty when
-        the queue is exhausted or not reported.
     current_started_at: str
         ISO 8601 start time of the current sources, or an empty string if unreported.
     current_cost_usd: float | None
@@ -59,7 +53,6 @@ class PipelineStatus:
     started_at: str
     cost_usd: float | None
     current_sources: tuple[str, ...]
-    queued_sources: tuple[str, ...]
     current_started_at: str
     current_cost_usd: float | None
     current_activity: str
@@ -86,16 +79,15 @@ def update_progress(
     current_started_at: str = "",
     current_cost_usd: float | None = 0.0,
     current_activity: str = "",
-    queued_sources: tuple[str, ...] = (),
 ) -> None:
-    """Replace progress and refresh the heartbeat of the bound running job.
+    """Replace progress on the bound running job.
 
     Does nothing when no job is bound or the job is no longer running.
 
     Parameters
     ----------
     phase: str
-        Current stage label, such as ingest, triage, compile, or grouping.
+        Current stage label, such as compile or grouping.
     current: int
         Items processed so far.
     total: int
@@ -112,8 +104,6 @@ def update_progress(
         API cost so far for the sources being compiled, or None if unknown.
     current_activity: str
         What the build agent is doing for them, as a short phrase.
-    queued_sources: tuple[str, ...]
-        Raw paths still waiting in this stage after the current ones.
 
     Returns
     -------
@@ -128,28 +118,12 @@ def update_progress(
         started_at=started_at,
         cost_usd=cost_usd,
         current_sources=current_sources,
-        queued_sources=queued_sources,
         current_started_at=current_started_at,
         current_cost_usd=current_cost_usd,
         current_activity=current_activity,
     )
     if _job_id is not None:
-        Job.objects.filter(pk=_job_id, status=Job.Status.RUNNING).update(
-            progress=asdict(status), heartbeat_at=timezone.now()
-        )
-
-
-def touch_heartbeat() -> None:
-    """Refresh the active attempt's liveness without overwriting its progress.
-
-    Returns
-    -------
-    None
-    """
-    if _job_id is not None:
-        Job.objects.filter(pk=_job_id, status=Job.Status.RUNNING).update(
-            heartbeat_at=timezone.now()
-        )
+        Job.objects.filter(pk=_job_id, status=Job.Status.RUNNING).update(progress=asdict(status))
 
 
 def finish_progress() -> None:
@@ -180,7 +154,7 @@ def stop_requested() -> bool:
 
 
 def bind_job(job_id: UUID | None) -> None:
-    """Set the active job identity shared by this process and its heartbeat thread.
+    """Set the active job identity for this worker process.
 
     Parameters
     ----------

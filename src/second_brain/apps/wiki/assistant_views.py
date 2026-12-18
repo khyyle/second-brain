@@ -8,8 +8,6 @@ from ninja import Router
 from pydantic import Field, ValidationError, validate_call
 
 from second_brain.apps.inference.errors import InferenceUnavailableError
-from second_brain.apps.jobs.services.job_queue import enqueue_job
-from second_brain.apps.preferences.services.user_settings import get_preferences
 from second_brain.apps.wiki.services.assistant_tools import WikiTools
 from second_brain.apps.wiki.services.search_index import SearchIndex
 from second_brain.django_config.errors import DependencyError, ServiceError
@@ -60,16 +58,7 @@ def invoke_tool(request: HttpRequest, name: ToolName, payload: ToolRequest) -> s
         Tool output formatted as text.
     """
     paths = get_vault_paths()
-    # Capture valid job settings before capture_note writes the file.
-    snapshot = get_preferences().model_dump(mode="json") if name == "capture_note" else None
-    tools = WikiTools(
-        paths.wiki_dir,
-        paths.raw_dir,
-        SearchIndex(paths.search_db_path),
-        ingest_trigger=lambda path: enqueue_job(
-            "ingest", {"paths": [str(path)], "drops_only": True}, snapshot=snapshot
-        ),
-    )
+    tools = WikiTools(paths.wiki_dir, paths.raw_dir, SearchIndex(paths.search_db_path))
     method = getattr(tools, name)
     try:
         bound = inspect.signature(method).bind(*payload.args, **payload.kwargs)

@@ -6,11 +6,18 @@ struct DesktopSnapshot: Decodable {
     let jobs: [JobDetail]
     let imports: [ImportFile]
     let triage: [TriageResponse]
+    let triage_status: TriageStatus?
     let grouping_plan: ClusterPlan?
     let build_actions: [BuildActionResponse]
     let compilation_provider: String
     let compilation_model: String
     let inference: InferenceStatusResponse
+}
+
+struct TriageStatus: Decodable {
+    let current_source: String?
+    let started_at: String?
+    let error: String?
 }
 
 /// SSE framing is independent of TCP chunks; a blank line completes an event.

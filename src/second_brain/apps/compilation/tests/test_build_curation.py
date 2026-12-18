@@ -1,31 +1,33 @@
 """Queued builds finalize only the curation present when they were submitted."""
 
 import json
-from contextlib import nullcontext
 
 import pytest
 
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
+from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.services.job_queue import claim_next_job
 from second_brain.apps.jobs.worker import run_attempt
-from second_brain.django_config.vault_storage import vault_lock
 
 
 @pytest.fixture
-def curation(config, connected_model):
+def curation(config, connected_model, triage_store):
     source = config.raw_dir / "documents" / "notes.md"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("An eligible source")
     skipped = config.raw_dir / ".skipped" / "chatgpt" / "discarded.md"
     skipped.parent.mkdir(parents=True)
     skipped.write_text("Skipped conversation")
+    triage_store.record("chatgpt/discarded.md", "skip", 1.0)
     plan = config.data_dir / ".clusters.json"
     plan.write_text(json.dumps({"groups": []}))
     return source, skipped, plan
 
 
-@pytest.mark.parametrize("change", [None, "source", "skipped", "plan", "ingestion_active"])
+@pytest.mark.parametrize(
+    "change", [None, "source", "skipped", "plan", "ingestion_active", "legacy_pending"]
+)
 def test_completed_job_cleans_only_unchanged_curation(
     api_client, config, curation, monkeypatch, change
 ):
@@ -43,15 +45,24 @@ def test_completed_job_cleans_only_unchanged_curation(
     elif change == "plan":
         plan.write_text(json.dumps({"groups": [], "new_preview": True}))
 
-    guard = vault_lock("imports") if change == "ingestion_active" else nullcontext()
-    with guard:
-        run_attempt(claim_next_job("build"))
+    if change == "legacy_pending":
+        original = config.data_dir.parent / "legacy.md"
+        original.write_text("Old external input")
+        Manifest().record_pending(original, "documents")
+    if change == "ingestion_active":
+        drop = config.drops_dir / "chatgpt" / "archive.json"
+        drop.write_text("[]")
+        row = Manifest().record_pending(drop, "chatgpt")
+        row.status = "processing"
+        row.save(update_fields=["status"])
+    run_attempt(claim_next_job())
 
     job = Job.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
     assert job.result["sources_compiled"] == 1
-    assert skipped.exists() is (change is not None)
-    assert plan.exists() is (change is not None)
+    changed = change not in (None, "legacy_pending")
+    assert skipped.exists() is changed
+    assert plan.exists() is changed
     assert source.exists()
 
 
@@ -66,7 +77,7 @@ def test_planning_and_failed_jobs_preserve_curation(api_client, curation, monkey
         "/v1/builds", data={"dry_run": dry_run}, content_type="application/json"
     )
     assert response.status_code == 202
-    run_attempt(claim_next_job("build"))
+    run_attempt(claim_next_job())
     job = Job.objects.get(pk=response.json()["id"])
     assert job.status == ("succeeded" if dry_run else "failed")
     if not dry_run:

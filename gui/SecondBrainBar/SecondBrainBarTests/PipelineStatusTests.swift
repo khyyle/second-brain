@@ -27,22 +27,20 @@ final class PipelineStatusTests: XCTestCase {
         XCTAssertEqual(status.footerDetail(at: status.startedAt.addingTimeInterval(66)), "Building 1/2 · 1m 6s")
     }
 
-    func testQueuedJobsDoNotPretendToBeRunningAndAllRunningLanesShowTime() throws {
+    func testBuildAndGroupingPreviewsShowQueuedOrElapsedTime() throws {
         let queued = PipelineStatus(try detail(status: "queued"))
         XCTAssertEqual(queued.footerDetail(at: queued.startedAt.addingTimeInterval(60)), "Build queued")
-        for (kind, verb) in [("ingest", "Ingesting"), ("preview", "Grouping"), ("index", "Indexing")] {
-            let active = PipelineStatus(try detail(kind: kind))
-            XCTAssertEqual(active.footerDetail(at: active.startedAt.addingTimeInterval(7)), "\(verb) 1/2 · 7s")
-        }
+        let preview = PipelineStatus(try detail(kind: "preview", progress: ["phase": "grouping"]))
+        XCTAssertEqual(preview.footerDetail(at: preview.startedAt.addingTimeInterval(7)), "Grouping 1/2 · 7s")
     }
 
     func testTerminalStatusOverridesAnEarlierSuccessfulResult() throws {
         for state in ["failed", "interrupted"] {
             let job = try detail(status: state, result: ["outcome": "ok"]).job
-            XCTAssertEqual(job.stageRun.outcome, .failed)
-            XCTAssertTrue(job.stageRun.needsAttention)
+            XCTAssertEqual(job.buildRun.outcome, .failed)
+            XCTAssertTrue(job.buildRun.needsAttention)
         }
-        XCTAssertEqual(try detail(status: "cancelled", result: ["outcome": "ok"]).job.stageRun.outcome, .stopped)
-        XCTAssertEqual(try detail(status: "succeeded", result: ["outcome": "capped"]).job.stageRun.outcome, .capped)
+        XCTAssertEqual(try detail(status: "cancelled", result: ["outcome": "ok"]).job.buildRun.outcome, .stopped)
+        XCTAssertEqual(try detail(status: "succeeded", result: ["outcome": "capped"]).job.buildRun.outcome, .capped)
     }
 }

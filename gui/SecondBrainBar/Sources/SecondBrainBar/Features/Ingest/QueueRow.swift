@@ -2,11 +2,11 @@ import SwiftUI
 
 struct QueueRow: View {
     let item: QueueItem
-    var failureReason: String? = nil
     let onOpen: () -> Void
     var onRemove: (() -> Void)? = nil
     var onRetry: (() -> Void)? = nil
     @State private var hovering = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @EnvironmentObject private var store: PipelineStore
 
     var body: some View {
@@ -32,7 +32,7 @@ struct QueueRow: View {
                 .foregroundStyle(Theme.Colors.textPrimary)
                 .lineLimit(1).truncationMode(.middle)
                 .openableTitle(cleanName(item.displayName))
-            if item.state == .failed, let failureReason {
+            if item.state == .failed, let failureReason = item.failureReason {
                 ReasonBadge(
                     label: "Failed",
                     tint: Theme.Colors.danger,
@@ -46,10 +46,10 @@ struct QueueRow: View {
                     .buttonStyle(PillButton(.warning))
                     .disabled(store.locked)
             }
-            TrailingReserve(hovering: hovering && onRemove != nil) {
-                if item.state.isWorking {
+            TrailingReserve(hovering: onRemove != nil && (hovering || (voiceOver && !store.locked))) {
+                if item.state.isWorking, let since = item.since {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(formatElapsed(max(0, context.date.timeIntervalSince(item.since))))
+                        Text(formatElapsed(max(0, context.date.timeIntervalSince(since))))
                             .font(Theme.Font.meta(10))
                             .foregroundStyle(Theme.Colors.textTertiary)
                             .monospacedDigit()
@@ -70,7 +70,7 @@ struct QueueRow: View {
             } hover: {
                 if let onRemove {
                     HoverIcon(systemName: "xmark.circle.fill",
-                              help: "Remove (moves the file to Trash)",
+                              help: "Remove \(cleanName(item.displayName)) from the ingest queue (moves the copy to Trash)",
                               action: onRemove)
                         .disabled(store.locked)
                 }

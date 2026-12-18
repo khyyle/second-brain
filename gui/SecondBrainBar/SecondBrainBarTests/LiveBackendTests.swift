@@ -64,7 +64,7 @@ final class LiveBackendTests: XCTestCase {
         let receipt: ImportSubmission = try await api.request("/imports", method: "POST",
             body: ["paths": [original.path], "source_type": "auto"])
         XCTAssertEqual(receipt.files.count, 1)
-        try await waitForSuccess(receipt.job, api: api)
+        try await waitForParse(try XCTUnwrap(receipt.files.first).file_path, api: api)
         let store = PipelineStore(config: config, api: api)
         await store.refreshNow()
         XCTAssertTrue(store.connected, store.connectionError ?? "")
@@ -85,6 +85,19 @@ final class LiveBackendTests: XCTestCase {
         await store.refreshNow()
         XCTAssertTrue(store.stagedForBuild.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    private func waitForParse(_ path: String, api: BackendClient) async throws {
+        for _ in 0..<150 {
+            let files: [ImportFile] = try await api.request("/imports")
+            let file = try XCTUnwrap(files.first { $0.file_path == path }, "Missing import: \(path)")
+            if file.status != "pending" && file.status != "processing" {
+                XCTAssertEqual(file.status, "complete", file.error ?? path)
+                return
+            }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        XCTFail("File did not finish parsing within 30 seconds: \(path)")
     }
 
     private func waitForSuccess(_ job: JobResponse, api: BackendClient) async throws {

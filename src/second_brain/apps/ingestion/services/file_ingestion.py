@@ -1,133 +1,306 @@
-"""Ingest one file: pick its parser, write the raw output, and record the result."""
+"""Parse one input privately. Publish its Markdown and sidecars together in the vault."""
 
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+from collections.abc import Callable
+from contextlib import AbstractContextManager, ExitStack, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
-from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.ingestion.services.source_staging import remove_drop_copy, source_name
+from django.db import transaction
+from django.db.models import Case, QuerySet, Value, When
+from django.utils import timezone
+
+from second_brain.apps.ingestion.services.file_imports import drop_path
+from second_brain.apps.ingestion.services.source_manifest import Manifest, managed_imports
+from second_brain.apps.ingestion.services.source_staging import source_name
+from second_brain.apps.ingestion.services.triage.skipped import unconfirmed_skips
 from second_brain.apps.jobs.outcomes import CRASH_REASON
-from second_brain.apps.library.services.source_files import checked_path
+from second_brain.apps.library.errors import LibraryError
+from second_brain.apps.library.models import Source, TriageDecision
+from second_brain.apps.library.services.source_files import (
+    checked_path,
+    reversible_moves,
+    source_locations,
+)
+from second_brain.django_config.vault_storage import vault_lock
 from second_brain.errors import SecondBrainError
+from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
 logger = logging.getLogger(__name__)
-
 _TEXT_SUFFIXES = (".md", ".txt", ".tex")
 
 
-def ingest_file(
-    file_path: Path,
-    config: PipelineConfig,
-    manifest: Manifest,
-    source_type: str | None = None,
-) -> bool:
-    """
-    Route a single file to the appropriate parser and record the result.
+@dataclass(frozen=True)
+class _Parsed:
+    # Exports have many markdown files; the manifest historically names the last one.
+    markdown: list[Path]
+    lane: str
+    content_hash: str | None = None
 
-    A failure is recorded on the file's manifest row and does not raise, so
-    one bad file never stops the rest of a batch. Unchanged failed files wait
-    for an explicit retry; changed files are eligible on the next scan.
+
+def _parse(path: Path, output: Path, config: PipelineConfig, source_type: str) -> _Parsed:
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        from second_brain.apps.ingestion.services.parsing.chatgpt_parser import (
+            process_chatgpt_export,
+        )
+
+        return _Parsed(process_chatgpt_export(path, output), "passthrough")
+    if suffix in _TEXT_SUFFIXES:
+        from second_brain.apps.ingestion.services.parsing.text_handler import process_text_file
+
+        return _Parsed([process_text_file(path, output)], "passthrough")
+    if suffix == ".pdf":
+        from second_brain.apps.ingestion.services.parsing.pdf_handler import process_pdf_sync
+
+        source = config.sources.get(source_type)
+        force_lane = source.force_parse_lane if source else None
+        pdf = process_pdf_sync(path, output, config, force_lane=force_lane, manifest=Manifest())
+        return _Parsed([pdf.md_path], force_lane or "auto", pdf.content_hash)
+    raise SecondBrainError(f"Unsupported file type: {suffix}.")
+
+
+def _publish(parsed: _Parsed, stage: Path, lane: str, vault: Path, undo: ExitStack) -> str:
+    """Publish only checked parser outputs, saving prior files for transaction rollback."""
+    skipped_paths = set(
+        TriageDecision.objects.filter(
+            decision="skip", raw_path__startswith=f"{lane}/"
+        ).values_list("raw_path", flat=True)
+    )
+    for md in dict.fromkeys(parsed.markdown):
+        if md.parent != stage or md.suffix != ".md" or Path(lane).name != lane:
+            raise SecondBrainError("The parser produced an invalid output path.")
+        relative = f"{lane}/{md.name}"
+        active, skipped = source_locations(vault, relative)
+        held = skipped.exists() or relative in skipped_paths
+        if held and active.exists():
+            # Repair an older re-import that resurfaced a previously skipped chat.
+            previous_active = stage.parent / "resurfaced" / md.name
+            previous_active.parent.mkdir(exist_ok=True)
+            active.replace(previous_active)
+            undo.callback(previous_active.replace, active)
+        # Triage moves only Markdown; sidecars retain their normal diagnostic location.
+        sidecar = md.with_suffix(".json")
+        destinations = (
+            skipped if held else active,
+            checked_path(vault, "raw", lane, sidecar.name),
+        )
+        for file, dest in zip((md, sidecar), destinations, strict=True):
+            checked_path(vault, str(file.relative_to(vault)))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                # Keep the old inode available for rollback without ever hiding the live file.
+                previous = stage.parent / file.name
+                previous.hardlink_to(dest)
+                undo.callback(previous.replace, dest)
+            else:
+                undo.callback(dest.unlink, missing_ok=True)
+            file.replace(dest)
+    return f"{lane}/{parsed.markdown[-1].name}"
+
+
+def _scratch(vault: Path) -> Path:
+    directory = checked_path(vault, ".backend", "parser-output", ".stage").parent
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
+
+
+def recover_files(vault: Path, *, respawn: bool) -> None:
+    """Recover interrupted parses and triage moves under the exclusive worker lock.
+
+    A supervisor respawn is evidence that the previous parser died with the app still
+    running. Fail its input rather than immediately feeding it to the parser again.
+    """
+    with vault_lock("imports"):
+        managed_imports().filter(status="processing").update(
+            status="failed" if respawn else "pending",
+            error="The parser stopped unexpectedly while reading this file." if respawn else None,
+            updated_at=timezone.now(),
+        )
+    with vault_lock("raw-sources"):
+        for rel in unconfirmed_skips(vault / "raw"):
+            try:
+                active, skipped = source_locations(vault, rel)
+                with reversible_moves() as files:
+                    files.move(skipped, active)
+            except (OSError, LibraryError) as exc:
+                logger.warning("Could not restore interrupted skip for %s: %s", rel, exc)
+    for stage in _scratch(vault).glob("attempt-*"):
+        if not stage.is_symlink() and stage.is_dir():
+            shutil.rmtree(stage)
+
+
+def _claim_next() -> Source | None:
+    priority = Case(
+        When(file_path__iendswith=".json", then=Value(0)),
+        *(When(file_path__iendswith=suffix, then=Value(1)) for suffix in _TEXT_SUFFIXES),
+        default=Value(2),
+    )
+    with transaction.atomic():
+        pending = managed_imports().filter(status="pending")
+        row = pending.order_by(priority, "updated_at", "pk").first()
+        if row is None:
+            return None
+        row.updated_at = timezone.now()
+        claimed = pending.filter(pk=row.pk).update(
+            status="processing", error=None, updated_at=row.updated_at
+        )
+        return row if claimed else None
+
+
+_Version = tuple[int, int, int, int, int]
+
+
+def _version(path: Path) -> _Version:
+    stat = path.lstat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _current_input(
+    row: Source, claim: QuerySet, before: _Version | None = None
+) -> _Version | None:
+    """Under imports, discard stale attempts, including edits not yet seen by the watcher."""
+    if not claim.exists():
+        return None
+    try:
+        path = drop_path(row.pk)
+        version = _version(path)
+        current_hash = hash_file(path)
+        if _version(drop_path(row.pk)) != version:
+            # A direct writer raced the hash. Never treat those bytes as a stable version.
+            claim.update(status="pending", error=None, updated_at=timezone.now())
+        elif row.sha256 == current_hash and (before is None or before == version):
+            return version
+        else:
+            claim.update(
+                status="pending", sha256=current_hash, error=None, updated_at=timezone.now()
+            )
+        return None
+    except FileNotFoundError:
+        reason = "The queued file is no longer available."
+    except SecondBrainError as exc:
+        reason = exc.reason
+    except OSError:
+        logger.exception("Could not read queued file %s", row.pk)
+        reason = "The queued file could not be read."
+    claim.update(status="failed", error=reason, updated_at=timezone.now())
+    return None
+
+
+def _duplicate_output(row: Source, config: PipelineConfig) -> str | None:
+    outputs = Source.objects.filter(status="complete", sha256=row.sha256).values_list(
+        "raw_output", flat=True
+    )
+    for output in outputs:
+        if output and any(path.exists() for path in source_locations(config.data_dir, output)):
+            return output
+    return None
+
+
+def _discard_consumed(path: Path, version: _Version, config: PipelineConfig) -> None:
+    # Application writers use imports; Finder doesn't. A stat followed by unlink(path)
+    # could delete a replacement. Capture the directory entry before deciding to unlink.
+    try:
+        if _version(drop_path(str(path))) != version:
+            return
+        captured = checked_path(config.data_dir, ".trash", uuid4().hex, path.name)
+        captured.parent.mkdir(parents=True)
+        path.rename(captured)
+        # Rename itself can advance ctime; inode, size and mtime survive the move.
+        if _version(captured)[:-1] != version[:-1]:
+            # Never overwrite a second replacement. If the slot is occupied or restoring
+            # fails, the first replacement remains recoverable from the ordinary trash.
+            os.link(captured, path, follow_symlinks=False)
+        captured.unlink()
+        captured.parent.rmdir()
+    except (OSError, SecondBrainError) as exc:
+        logger.warning("Could not finish cleaning up consumed drop %s: %s", path, exc)
+
+
+def process_next_file(
+    config: PipelineConfig,
+    *,
+    on_publish: Callable[[], None] | None = None,
+    parse_context: Callable[[], AbstractContextManager] = nullcontext,
+) -> bool:
+    """Claim and attempt one pending drop; return False only when no work was claimed.
 
     Parameters
     ----------
-    file_path: Path
-        Absolute path to the file to ingest.
     config: PipelineConfig
-        Application configuration (used for output directories).
-    manifest: Manifest
-        Ingestion manifest to record processing status.
-    source_type: str | None
-        Source label, inferred from its queue lane or watched folder when omitted.
-
-    Returns
-    -------
-    bool
-        ``True`` when the file was ingested, ``False`` when it was missing or
-        marked failed.
+        Vault and current parser preferences.
+    on_publish: Callable | None
+        Wake triage after a committed publish in a triaged lane.
+    parse_context: Callable
+        Worker shutdown may interrupt a parser, never a filesystem commit.
     """
-    if not file_path.exists():
-        logger.warning("File not found: %s", file_path)
+    row = _claim_next()
+    if row is None:
         return False
-
-    source_type = source_type or source_name(file_path, config)
-    source = config.sources.get(source_type)
-    force_lane = source.force_parse_lane if source else None
-    manifest.mark_processing(file_path, source_type)
-
-    suffix = file_path.suffix.lower()
+    path = Path(row.pk)
+    claim = Source.objects.filter(
+        pk=row.pk, status="processing", sha256=row.sha256, updated_at=row.updated_at
+    )
+    before = None
     try:
-        if suffix == ".pdf":
-            _ingest_pdf(file_path, config, manifest, force_lane)
-        elif suffix in _TEXT_SUFFIXES:
-            _ingest_text(file_path, config, manifest)
-        elif suffix == ".json":
-            _ingest_chatgpt_export(file_path, config, manifest)
-        else:
-            manifest.mark_failed(file_path, f"Unsupported file type: {suffix}.")
-            return False
+        with vault_lock("imports"):
+            before = _current_input(row, claim)
+            if before is None:
+                return True
+            with vault_lock("raw-sources"):
+                if duplicate := _duplicate_output(row, config):
+                    if _version(drop_path(row.pk)) != before:
+                        claim.update(status="pending", updated_at=timezone.now())
+                        return True
+                    claim.update(
+                        status="duplicate", raw_output=duplicate, updated_at=timezone.now()
+                    )
+                    _discard_consumed(path, before, config)
+                    return True
+
+        lane = "chatgpt" if path.suffix.lower() == ".json" else source_name(path, config)
+        with TemporaryDirectory(prefix="attempt-", dir=_scratch(config.data_dir)) as temp:
+            stage = Path(temp) / "output"
+            with parse_context():
+                parsed = _parse(path, stage, config, row.source_type)
+            with vault_lock("imports"), vault_lock("raw-sources"):
+                if _current_input(row, claim, before) is None:
+                    return True
+                with ExitStack() as undo:
+                    with transaction.atomic(durable=True):
+                        output = _publish(parsed, stage, lane, config.data_dir, undo)
+                        # A large export can take time to publish. Finder writers do not
+                        # acquire our locks: roll back if the input changed during the moves.
+                        if _version(drop_path(row.pk)) != before:
+                            raise SecondBrainError("The input changed during publication.")
+                        committed = claim.update(
+                            status="complete",
+                            raw_output=output,
+                            parse_lane=parsed.lane,
+                            content_hash=parsed.content_hash,
+                            updated_at=timezone.now(),
+                        )
+                        if not committed:
+                            raise SecondBrainError("The input was replaced during publication.")
+                    undo.pop_all()
+                _discard_consumed(path, before, config)
     except SecondBrainError as exc:
-        manifest.mark_failed(file_path, exc.reason)
-        return False
+        reason = exc.reason
     except Exception:
-        logger.exception("Failed to ingest %s", file_path)
-        manifest.mark_failed(file_path, CRASH_REASON)
-        return False
-
-    remove_drop_copy(file_path, config)
+        logger.exception("Failed to ingest %s", path)
+        reason = CRASH_REASON
+    else:
+        if on_publish is not None and lane in config.triage.sources:
+            on_publish()
+        return True
+    with vault_lock("imports"):
+        if _current_input(row, claim, before) is not None:
+            claim.update(status="failed", error=reason, updated_at=timezone.now())
     return True
-
-
-def _ingest_pdf(
-    file_path: Path, config: PipelineConfig, manifest: Manifest, force_lane: str | None
-) -> None:
-    from second_brain.apps.ingestion.services.parsing.pdf_handler import process_pdf_sync
-
-    output_dir = checked_path(
-        config.data_dir, "raw", source_name(file_path, config), ".publication"
-    ).parent
-    ingest = process_pdf_sync(
-        file_path, output_dir, config, force_lane=force_lane, manifest=manifest
-    )
-    manifest.mark_complete(
-        file_path,
-        parse_lane=force_lane or "auto",
-        raw_output=str(ingest.md_path.relative_to(config.raw_dir)),
-        content_hash=ingest.content_hash,
-    )
-    stats = ingest.cache_stats
-    if stats is not None and stats.pages_total > 0:
-        logger.info(
-            "Page cache: %d/%d hits (%d OCR'd)",
-            stats.pages_from_cache,
-            stats.pages_total,
-            stats.pages_ocrd,
-        )
-    if ingest.content_unchanged:
-        logger.info("Content unchanged; the build can skip %s", file_path.name)
-
-
-def _ingest_text(file_path: Path, config: PipelineConfig, manifest: Manifest) -> None:
-    from second_brain.apps.ingestion.services.parsing.text_handler import process_text_file
-
-    output_dir = checked_path(
-        config.data_dir, "raw", source_name(file_path, config), ".publication"
-    ).parent
-    md_path = process_text_file(file_path, output_dir)
-    manifest.mark_complete(
-        file_path, parse_lane="passthrough", raw_output=str(md_path.relative_to(config.raw_dir))
-    )
-
-
-def _ingest_chatgpt_export(file_path: Path, config: PipelineConfig, manifest: Manifest) -> None:
-    from second_brain.apps.ingestion.services.parsing.chatgpt_parser import process_chatgpt_export
-
-    for conversation in process_chatgpt_export(
-        file_path, checked_path(config.data_dir, "raw", "chatgpt", ".publication").parent
-    ):
-        manifest.mark_complete(
-            file_path,
-            parse_lane="passthrough",
-            raw_output=str(conversation.relative_to(config.raw_dir)),
-        )

@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
+from second_brain.apps.library.models import Source
+
 if TYPE_CHECKING:
     from second_brain.apps.wiki.tests.test_assistant_tools.conftest import WikiToolsHarness
+
+
+@pytest.fixture(autouse=True)
+def capture_vault(wiki_harness: WikiToolsHarness, settings, transactional_db) -> None:
+    settings.VAULT_DIR = wiki_harness.data_dir
 
 
 def test_capture_writes_markdown_to_drops_documents(wiki_harness: WikiToolsHarness) -> None:
@@ -24,10 +33,12 @@ def test_capture_writes_markdown_to_drops_documents(wiki_harness: WikiToolsHarne
     assert "Bonds with embedded options need OAS" in text
 
 
-def test_capture_triggers_ingest_of_the_written_file(wiki_harness: WikiToolsHarness) -> None:
+def test_capture_records_the_written_file_as_pending(wiki_harness: WikiToolsHarness) -> None:
     wiki_harness.tools.capture_note("A note worth keeping.", title="keepable")
     written = next((wiki_harness.data_dir / "drops" / "documents").glob("*.md"))
-    assert wiki_harness.ingested == [written]
+    row = Source.objects.get()
+    assert row.file_path == str(written)
+    assert row.status == "pending" and row.origin_path is None
 
 
 def test_capture_strips_a_leading_frontmatter_block(wiki_harness: WikiToolsHarness) -> None:
@@ -62,12 +73,11 @@ def test_capture_defaults_title_to_first_line(wiki_harness: WikiToolsHarness) ->
 
 def test_capture_rejects_empty(wiki_harness: WikiToolsHarness) -> None:
     assert "Nothing to capture" in wiki_harness.tools.capture_note("   ")
-    assert list((wiki_harness.data_dir / "drops" / "documents").glob("*.md")) == []
-    assert wiki_harness.ingested == []
+    assert not Source.objects.exists()
 
 
 def test_capture_rejects_frontmatter_only_content(wiki_harness: WikiToolsHarness) -> None:
     msg = wiki_harness.tools.capture_note("---\ntitle: just a header\n---\n")
     assert "Nothing to capture" in msg
     assert list((wiki_harness.data_dir / "drops" / "documents").glob("*.md")) == []
-    assert wiki_harness.ingested == []
+    assert not Source.objects.exists()

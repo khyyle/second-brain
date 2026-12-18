@@ -13,7 +13,6 @@ class JobOut(ModelSchema):
         fields = [
             "id",
             "kind",
-            "lane",
             "status",
             "result",
             "error",
@@ -21,8 +20,6 @@ class JobOut(ModelSchema):
             "created_at",
             "started_at",
             "finished_at",
-            "heartbeat_at",
-            "retry_of",
         ]
 
 
@@ -34,7 +31,7 @@ class JobPage(Schema):
 
 
 class JobProgress(Schema):
-    """Flexible details until ingestion and compilation progress events are unified."""
+    """Progress counters and activity for one build or preview."""
 
     job: JobOut
     progress: dict[str, Any]

@@ -5,7 +5,8 @@ struct QueueItem: Identifiable, Hashable {
     let id: String          // drop path or relative raw path
     let displayName: String
     let state: State
-    let since: Date         // when it entered its current state (for elapsed)
+    let since: Date?        // when it entered its current state, if reported
+    var failureReason: String? = nil
     var outcome: Outcome? = nil
 
     enum Outcome: String {

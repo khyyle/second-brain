@@ -48,6 +48,7 @@ def main() -> None:
     # ASGI child does not repeat this startup sequence.
     settings.VAULT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"Using vault: {settings.VAULT_DIR}", flush=True)
+    from second_brain.apps.jobs.services.job_queue import interrupt_queued_builds
     from second_brain.django_config.vault_storage import vault_lock
 
     with vault_lock("backend", blocking=False):
@@ -55,6 +56,9 @@ def main() -> None:
         _check_database(Path(settings.DATABASES["default"]["NAME"]))
         try:
             call_command("migrate", interactive=False)
+            # A worker can start after the API accepts new builds. Only the launcher
+            # can unambiguously identify requests from the previous session.
+            interrupt_queued_builds()
         finally:
             connections.close_all()
 

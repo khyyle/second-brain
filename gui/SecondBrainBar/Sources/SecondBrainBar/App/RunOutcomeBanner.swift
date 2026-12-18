@@ -1,33 +1,32 @@
 import SwiftUI
 
-/// A completed run's notice, dismissed independently for each pipeline stage.
+/// A completed build's notice.
 struct RunOutcomeBanner: View {
-    let notice: RunNotice
+    let notice: BuildRun
     let onDismiss: () -> Void
 
     var body: some View {
-        NoticeBanner(headline: notice.headline, reason: notice.run.reason,
+        NoticeBanner(headline: notice.headline, reason: notice.reason,
                      symbolName: notice.symbolName, tint: notice.tint, onDismiss: onDismiss)
     }
 }
 
-extension RunNotice {
+extension BuildRun {
     var headline: String {
-        let stageName = stage == .compile ? "Build" : "Ingest"
-        switch run.outcome {
-        case .failed: return "\(stageName) failed"
-        case .capped: return "\(stageName) stopped early"
-        case .partial, .ok, .stopped: return "\(stageName) incomplete"
+        switch outcome {
+        case .failed: return "Build failed"
+        case .capped: return "Build stopped early"
+        case .partial, .ok, .stopped: return "Build incomplete"
         }
     }
 
     /// Failure and partial endings differ in shape, not only color.
     var symbolName: String {
-        run.outcome == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill"
+        outcome == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill"
     }
 
     var tint: Color {
-        run.outcome == .failed ? Theme.Colors.danger : Theme.Colors.accentAmber
+        outcome == .failed ? Theme.Colors.danger : Theme.Colors.accentAmber
     }
 
 }

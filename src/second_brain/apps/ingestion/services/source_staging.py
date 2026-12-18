@@ -12,6 +12,8 @@ from second_brain.apps.ingestion.services.source_manifest import (
     ManifestEntry,
     raw_output_exists,
 )
+from second_brain.apps.library.services.source_files import checked_path, reversible_moves
+from second_brain.django_config.errors import ConflictError, ServiceError
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
@@ -63,9 +65,8 @@ def stage_source_copy(
     config: PipelineConfig,
     manifest: Manifest,
     *,
-    force: bool = False,
-    retry_failed: bool = False,
-) -> Path | None:
+    explicit: bool = False,
+) -> Path:
     """Copy a new or changed source version into drops/.
 
     Parameters
@@ -78,45 +79,63 @@ def stage_source_copy(
         Vault paths.
     manifest: Manifest
         Ingestion records linking copies to their originals.
-    force: bool
-        Copy again for an explicit import or retry, even when unchanged.
-    retry_failed: bool
-        Restore a missing managed copy after a failed attempt.
+    explicit: bool
+        An upload or Retry can replace a removed, failed, or in-flight version.
 
     Returns
     -------
-    Path | None
-        Managed copy to parse, or None when this version was already captured.
+    Path
+        Path of the tracked input. Caller holds the imports lock from selection
+        of the copy name through recording the new version.
     """
+    if not origin.is_absolute() or origin.resolve() != origin or not origin.is_file():
+        raise ServiceError("The original is no longer a regular file at its selected path.")
+    before = origin.stat()
     previous = manifest.get_origin_copy(origin)
-    if previous is not None and not force and previous.origin_sha256 == hash_file(origin):
-        if (previous.status == "failed" and not retry_failed) or Path(previous.file_path).exists():
-            return None
-        if previous.status in ("complete", "duplicate") and raw_output_exists(
-            config.raw_dir, previous.raw_output_path
+    if previous is not None:
+        name = previous.source_type
+        destination = checked_path(
+            config.data_dir, "drops", str(Path(previous.file_path).relative_to(config.drops_dir))
+        )
+        if previous.origin_sha256 == hash_file(origin):
+            if previous.status in ("failed", "removed", "processing") and not explicit:
+                return destination
+            if previous.status == "pending" and destination.is_file():
+                return destination
+            if previous.status in ("complete", "duplicate") and raw_output_exists(
+                config.raw_dir, previous.raw_output_path
+            ):
+                return destination
+    else:
+        legacy = manifest.get_entry(origin)
+        if (
+            not explicit
+            and legacy is not None
+            and legacy.status in ("complete", "duplicate")
+            and legacy.sha256 == hash_file(origin)
+            and raw_output_exists(config.raw_dir, legacy.raw_output_path)
         ):
-            return None
-    legacy = manifest.get_entry(origin)
-    if (
-        previous is None
-        and legacy is not None
-        and legacy.status in ("complete", "duplicate")
-        and not force
-        and not manifest.needs_processing(origin, config.raw_dir)
-    ):
-        return None
-
-    destination = (
-        Path(previous.file_path)
-        if previous is not None
-        else _copy_destination(origin, name, config, manifest, legacy)
-    )
+            return origin
+        destination = _copy_destination(origin, name, config, manifest, legacy)
+        destination = checked_path(
+            config.data_dir, "drops", str(destination.relative_to(config.drops_dir))
+        )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".copy-", dir=destination.parent) as temporary:
-        copied = Path(temporary) / origin.name
+        copied = Path(temporary) / "new"
         shutil.copy2(origin, copied)
-        copied.replace(destination)
-    manifest.record_pending_copy(destination, origin, name)
+        after = origin.lstat()
+        if (before.st_ino, before.st_mtime_ns, before.st_size) != (
+            after.st_ino,
+            after.st_mtime_ns,
+            after.st_size,
+        ):
+            raise ConflictError("The original changed while it was being copied. Try again.")
+        with reversible_moves() as files:
+            if destination.exists():
+                files.move(destination, Path(temporary) / "previous")
+            files.move(copied, destination)
+            manifest.record_pending(destination, name, origin_path=origin)
     return destination
 
 
@@ -148,43 +167,3 @@ def _copy_destination(
         candidate = destination / f"{origin.stem}-{suffix}{origin.suffix}"
         suffix += 1
     return candidate
-
-
-def stage_watched_folders(
-    config: PipelineConfig, manifest: Manifest, *, retry_failed: bool = False
-) -> None:
-    """Copy supported files from enabled watched folders into drops/.
-
-    Skips hidden paths, symlinks, unsupported extensions, and folders already inside
-    drops/. Logs missing watched folders and continues with the rest.
-
-    Parameters
-    ----------
-    config: PipelineConfig
-        Source folders, their enabled state, and accepted extensions.
-    manifest: Manifest
-        Captured source versions.
-    retry_failed: bool
-        Restore missing managed copies of failed watched sources.
-
-    Returns
-    -------
-    None
-    """
-    for name, source in config.sources.items():
-        if not source.enabled:
-            continue
-        if not source.path.exists():
-            logger.warning("Source path does not exist: %s (%s)", source.path, name)
-            continue
-        if source.path.is_relative_to(config.drops_dir):
-            continue
-        allowed = {f".{extension}" for extension in source.file_types} & SUPPORTED_EXTENSIONS
-        for origin in sorted(source.path.rglob("*")):
-            if origin.is_symlink() or not origin.is_file() or origin.suffix.lower() not in allowed:
-                continue
-            if origin.is_relative_to(config.drops_dir):
-                continue
-            if any(part.startswith(".") for part in origin.relative_to(source.path).parts):
-                continue
-            stage_source_copy(origin, name, config, manifest, retry_failed=retry_failed)

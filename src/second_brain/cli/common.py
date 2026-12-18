@@ -82,13 +82,13 @@ def summarize_job(job: dict[str, Any]) -> str:
     return message
 
 
-def print_submission(result: Any, as_json: bool) -> None:
+def print_submission(job: dict[str, Any], as_json: bool) -> None:
     """Print a job submission and the command for inspecting its status.
 
     Parameters
     ----------
-    result: Any
-        Serialized job or submission object containing a job key.
+    job: dict[str, Any]
+        Serialized build or grouping-preview job.
     as_json: bool
         Whether to print the full submission as JSON instead.
 
@@ -96,9 +96,8 @@ def print_submission(result: Any, as_json: bool) -> None:
     -------
     None
     """
-    job = result.get("job", result)
     print_result(
-        result, as_json, f"{summarize_job(job)}\nInspect with: second-brain jobs show {job['id']}"
+        job, as_json, f"{summarize_job(job)}\nInspect with: second-brain jobs show {job['id']}"
     )
 
 

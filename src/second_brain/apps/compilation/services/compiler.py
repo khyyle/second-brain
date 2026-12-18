@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -27,7 +26,10 @@ from second_brain.apps.compilation.services.staging import find_new_sources
 from second_brain.apps.ingestion.services.triage.skipped import purge_skipped
 from second_brain.apps.jobs.outcomes import CRASH_REASON, StageOutcome
 from second_brain.apps.preferences.services.agent_provider import model_selection
+from second_brain.apps.wiki.services.git_history import WikiRepoError, _git
 from second_brain.apps.wiki.services.wiki_structure import rebuild_structure
+from second_brain.django_config.paths import VaultPaths
+from second_brain.django_config.vault_storage import atomic_write
 from second_brain.errors import SecondBrainError
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
@@ -265,6 +267,7 @@ def _compile_work_units(
     *,
     context_window: int,
     started_at: str,
+    unit_marker: Path,
     on_unit_finished: Callable[[], None] | None,
 ) -> dict:
     """Compile each conversation and apply its commit, deferral, or stop outcome.
@@ -281,6 +284,8 @@ def _compile_work_units(
         Tokens the chosen model accepts in one request.
     started_at: str
         Overall build start time.
+    unit_marker: Path
+        Private vault file left behind if a conversation exits without a checkpoint or rollback.
     on_unit_finished: Callable[[], None] | None
         Refresh derived state after a commit or deferral.
 
@@ -324,6 +329,7 @@ def _compile_work_units(
                     on_unit_finished()
                 continue
 
+            atomic_write(unit_marker, "\n".join(unit))
             result = _run_unit(
                 config,
                 unit,
@@ -334,10 +340,12 @@ def _compile_work_units(
             cumulative_cost = add_cost(cumulative_cost, result.cost)
             if result.outcome is not RunOutcome.COMPLETED:
                 _git_restore(config.wiki_dir)
+                unit_marker.unlink()
             match result.outcome:
                 case RunOutcome.COMPLETED:
                     _git_commit(config.wiki_dir)
                     build_store.mark_compiled(unit_hashes)
+                    unit_marker.unlink()
                     record_built_pages(config.data_dir, list(result.changes), unit)
                     compiled_count += len(unit)
                 case RunOutcome.STOPPED:
@@ -428,6 +436,13 @@ def run_compilation(
 
     from second_brain.apps.wiki.services.topic_schema import write_default_schema
 
+    unit_marker = VaultPaths(config.data_dir).backend_dir / "compile-unit-in-progress"
+    if unit_marker.exists():
+        # A clean tree is safe to use, not proof the unit finished. If Git committed
+        # before SQLite recorded the sources, retain that commit and let them run again.
+        _require_clean_unit_tree(wiki_dir)
+        unit_marker.unlink()
+
     if not (wiki_dir / "_meta" / "topic_schema.yaml").exists():
         write_default_schema(wiki_dir)
 
@@ -438,15 +453,10 @@ def run_compilation(
     else:
         new_sources = find_new_sources(config)
 
-    if not new_sources:
-        logger.info("No new sources to compile")
-        stats = rebuild_structure(wiki_dir)
-        return {**stats, "sources_compiled": 0, **_outcome_fields(StageOutcome.OK, "")}
-
     # Triage already ran during ingestion (free, local). Catch up anything
     # still undecided, then drop review, skip, and chats that never got a
     # decision so an interrupted sort cannot reach the paid build.
-    if config.triage.enabled and source_paths is None:
+    if new_sources and config.triage.enabled and source_paths is None:
         from second_brain.apps.ingestion.services.triage.pipeline import (
             triage_pending,
             worthwhile_sources,
@@ -456,18 +466,16 @@ def run_compilation(
         triage_pending(config)
         new_sources = worthwhile_sources(config, new_sources)
 
-    if not new_sources:
-        logger.info("Nothing worthwhile to compile")
-        stats = rebuild_structure(wiki_dir)
-        return {**stats, "sources_compiled": 0, **_outcome_fields(StageOutcome.OK, "")}
-
-    logger.info("Compiling %d worthwhile sources", len(new_sources))
     summary = {"sources_compiled": 0, **_outcome_fields(StageOutcome.OK, "")}
+    if not new_sources:
+        logger.info("No worthwhile sources to compile")
+        return {**rebuild_structure(wiki_dir), **summary}
     if dry_run:
         logger.info("[dry-run] Would compile: %s", new_sources)
     else:
         from second_brain.apps.jobs.services.job_progress import now_iso
 
+        logger.info("Compiling %d worthwhile sources", len(new_sources))
         # The login or its models can change after the build was queued.
         model = async_to_sync(model_selection.chosen_model)(
             config.compilation.provider, config.compilation.model
@@ -483,6 +491,7 @@ def run_compilation(
             build_store,
             context_window=model.context_window,
             started_at=started_at,
+            unit_marker=unit_marker,
             on_unit_finished=on_unit_finished,
         )
 
@@ -495,6 +504,16 @@ def run_compilation(
     return {**stats, **summary}
 
 
+def _require_clean_unit_tree(wiki_dir: Path) -> None:
+    """Do not checkpoint or discard ambiguous leftovers from a compile unit."""
+    if _git(wiki_dir, "--git-dir=.git", "status", "--porcelain", "--untracked-files=normal"):
+        raise WikiRepoError(
+            "The wiki has uncommitted changes that may include unfinished build output. "
+            f"Review `git status -uall` in {wiki_dir}. Commit the edits you want to keep "
+            "and set the rest aside, or use `git stash -u` to save all changes before retrying."
+        )
+
+
 def _git_restore(wiki_dir: Path) -> None:
     """
     Discard uncommitted wiki changes, restoring to the last commit.
@@ -504,13 +523,10 @@ def _git_restore(wiki_dir: Path) -> None:
     wiki_dir: Path
         Root directory of the wiki.
     """
-    if not (wiki_dir / ".git").exists():
-        return
-    try:
-        subprocess.run(["git", "reset", "--hard"], cwd=wiki_dir, capture_output=True, check=True)
-        subprocess.run(["git", "clean", "-fd"], cwd=wiki_dir, capture_output=True, check=True)
-    except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        logger.warning("Could not roll back wiki to last commit: %s", e)
+    # Never fall back to a parent repository if the wiki's own .git is missing.
+    _git(wiki_dir, "--git-dir=.git", "reset", "--hard", "HEAD")
+    _git(wiki_dir, "--git-dir=.git", "clean", "-fd")
+    _require_clean_unit_tree(wiki_dir)
 
 
 def _git_commit(wiki_dir: Path) -> None:

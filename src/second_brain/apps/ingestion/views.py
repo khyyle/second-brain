@@ -1,4 +1,4 @@
-"""HTTP entry points for imports, capture, parsing, and ingestion."""
+"""HTTP entry points for staging, inspecting, retrying, and removing imports."""
 
 from django.http import HttpRequest
 from ninja import Router, Status
@@ -7,11 +7,10 @@ from second_brain.apps.ingestion.schemas import (
     ImportFile,
     ImportRequest,
     ImportSubmission,
-    IngestRequest,
+    RetryImport,
 )
 from second_brain.apps.ingestion.services import file_imports
-from second_brain.apps.jobs.models import Job
-from second_brain.apps.jobs.schemas import JobOut
+from second_brain.apps.library.models import Source
 from second_brain.django_config.schemas import ErrorResponse
 
 router = Router(tags=["Ingestion"])
@@ -21,82 +20,30 @@ router = Router(tags=["Ingestion"])
     "/imports",
     response={202: ImportSubmission, 400: ErrorResponse, 404: ErrorResponse, 409: ErrorResponse},
 )
-def import_files(
-    request: HttpRequest, payload: ImportRequest
-) -> Status[file_imports.ImportSubmission]:
-    """Copy selected inputs into the vault and queue their ingestion.
-
-    Parameters
-    ----------
-    request: HttpRequest
-        Incoming authenticated HTTP request.
-    payload: ImportRequest
-        Absolute file paths and their import source type.
-
-    Returns
-    -------
-    Status[ImportSubmission]
-        HTTP 202 containing the queued ingestion job and staged file records.
-    """
-    return Status(202, file_imports.import_files(payload.paths, payload.source_type))
+def import_files(request: HttpRequest, payload: ImportRequest) -> Status[dict]:
+    """Stage selected files and return their vault-owned paths and current states."""
+    return Status(202, {"files": file_imports.import_files(payload.paths, payload.source_type)})
 
 
 @router.post(
-    "/ingestion/runs",
-    response={202: JobOut, 400: ErrorResponse, 404: ErrorResponse, 409: ErrorResponse},
+    "/imports/retry",
+    response={202: ImportFile, 400: ErrorResponse, 404: ErrorResponse, 409: ErrorResponse},
 )
-def request_ingestion(request: HttpRequest, payload: IngestRequest) -> Status[Job]:
-    """Queue a scan of captured inputs and optionally watched folders.
-
-    Parameters
-    ----------
-    request: HttpRequest
-        Incoming authenticated HTTP request.
-    payload: IngestRequest
-        Whether to scan only drops, and an optional dropped-file path to retry.
-
-    Returns
-    -------
-    Status[Job]
-        HTTP 202 containing the queued ingestion job.
-    """
-    return Status(202, file_imports.request_ingestion(**payload.model_dump()))
+def retry_import(request: HttpRequest, payload: RetryImport) -> Status[Source]:
+    """Return a failed input to the file queue."""
+    return Status(202, file_imports.retry_import(payload.file_path))
 
 
 @router.delete(
     "/imports", response={204: None, 400: ErrorResponse, 404: ErrorResponse, 409: ErrorResponse}
 )
 def delete_import(request: HttpRequest, file_path: str) -> Status[None]:
-    """Remove a captured input and its associated source records.
-
-    Parameters
-    ----------
-    request: HttpRequest
-        Incoming authenticated HTTP request.
-    file_path: str
-        Absolute path of a vault-owned file inside drops/.
-
-    Returns
-    -------
-    Status[None]
-        HTTP 204 with no body after removing the copy and its record.
-    """
+    """Remove one vault-owned copy, leaving the original alone."""
     file_imports.delete_import(file_path)
     return Status(204, None)
 
 
 @router.get("/imports", response=list[ImportFile])
-def list_imports(request: HttpRequest) -> list[file_imports.ImportedFile]:
-    """List the import queue and recorded outcomes.
-
-    Parameters
-    ----------
-    request: HttpRequest
-        Incoming authenticated HTTP request.
-
-    Returns
-    -------
-    list[ImportedFile]
-        Import records and unprocessed dropped files, newest first.
-    """
+def list_imports(request: HttpRequest) -> list[Source]:
+    """List the file queue and recorded outcomes, newest first."""
     return file_imports.list_imports()

@@ -20,6 +20,7 @@ from second_brain.apps.compilation.tests.fakes import (
     tool_call,
     tool_use,
 )
+from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
 from second_brain.apps.jobs.outcomes import CRASH_REASON, StageOutcome
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.wiki.services.git_history import commit_all
@@ -281,7 +282,6 @@ def test_exhausted_unit_is_deferred_not_compiled(
 
     _stage(monkeypatch, config, ["a.md", "b.md"])
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
-    monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
 
     def fake_run_agent(_config, unit, **_kwargs) -> RunResult:
         if unit == ["a.md"]:
@@ -312,7 +312,6 @@ def test_cost_capped_unit_stays_staged_not_deferred(
 
     _stage(monkeypatch, config, ["a.md", "b.md"])
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
-    monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
 
     runs: list[str] = []
 
@@ -409,7 +408,6 @@ def test_a_request_the_provider_finds_too_large_defers_not_retries(
 
     _stage(monkeypatch, config, ["a.md"])
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
-    monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
     (config.raw_dir / "a.md").write_text("body", encoding="utf-8")
 
     turns = install_fake(monkeypatch, no_reply("too_large"))
@@ -485,6 +483,7 @@ def test_full_build_purges_skipped_holding(
 ) -> None:
     """A build that compiles every staged source clears the holding folder."""
     config = _build_config(tmp_path)
+    TriageStore().record("chatgpt/junk.md", "skip", 1.0)
     skipped = config.raw_dir / ".skipped" / "chatgpt"
     skipped.mkdir(parents=True, exist_ok=True)
     (skipped / "junk.md").write_text("y", encoding="utf-8")

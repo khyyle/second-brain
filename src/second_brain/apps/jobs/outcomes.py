@@ -1,9 +1,8 @@
-"""Outcome vocabulary shared by ingestion, compilation, and durable job results."""
+"""Outcome vocabulary shared by compilation and its durable job results."""
 
 from enum import Enum
 
 CRASH_REASON = "An unexpected error occurred. For details, see the backend logs."
-WAITING_FOR = "waiting_for"
 
 
 class StageOutcome(Enum):

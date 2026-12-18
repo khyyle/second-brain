@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from enum import StrEnum
-from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -61,7 +60,8 @@ def heuristic_skip(content: str, min_word_count: int) -> bool:
 def triage_content(content: str, config: TriageConfig) -> TriageResult:
     """Classify content via the configured triage profile.
 
-    Retries malformed model output once, then sends the source to review.
+    Thin sources are skipped without model inference. Retries malformed model
+    output once, then sends the source to review.
     Inference failures propagate without assigning a verdict. Low-confidence
     worthwhile verdicts are demoted to review.
 
@@ -82,6 +82,12 @@ def triage_content(content: str, config: TriageConfig) -> TriageResult:
     InferenceUnavailableError
         When the local model cannot serve the request.
     """
+    if heuristic_skip(content, config.min_word_count):
+        return TriageResult(
+            decision=TriageDecision.SKIP,
+            confidence=1.0,
+            reason=f"below {config.min_word_count}-word heuristic floor",
+        )
     prompt = f"{get_prompt(config.profile)}\n\nDocument:\n{content[:TRIAGE_TRUNCATE_CHARS]}"
 
     for attempt in range(TRIAGE_MAX_ATTEMPTS):
@@ -104,38 +110,3 @@ def triage_content(content: str, config: TriageConfig) -> TriageResult:
         confidence=0.0,
         reason="triage-invalid-output",
     )
-
-
-def triage_file(path: Path, config: TriageConfig) -> TriageResult:
-    """
-    Triage a single raw source file.
-
-    Skips files below the word-count threshold without calling inference.
-
-    Parameters
-    ----------
-    path: Path
-        Raw markdown source to triage.
-    config: TriageConfig
-        Triage settings.
-
-    Returns
-    -------
-    TriageResult
-        The classification for this file.
-
-    Raises
-    ------
-    OSError
-        The source cannot be read.
-    InferenceUnavailableError
-        The local model cannot serve the request.
-    """
-    content = path.read_text(encoding="utf-8", errors="replace")
-    if heuristic_skip(content, config.min_word_count):
-        return TriageResult(
-            decision=TriageDecision.SKIP,
-            confidence=1.0,
-            reason=f"below {config.min_word_count}-word heuristic floor",
-        )
-    return triage_content(content, config)

@@ -16,20 +16,33 @@ final class IngestRowsTests: XCTestCase {
         XCTAssertEqual(rows.items.first?.state.label, "already processed")
     }
 
-    func testMissingHeartbeatKeepsChatsInTheirOriginalPositions() {
+    func testChatKeepsItsPlaceWhenTriageFinishes() {
         var rows = IngestRows()
         let chats = ["chatgpt/a.md", "chatgpt/b.md"].map { path in
             QueueItem(id: path, displayName: path, state: .waiting, since: Date())
         }
         rows.add(chats)
 
-        rows.update(live: [], failedIDs: []) { _ in nil }
+        rows.update(live: chats.reversed(), failedIDs: []) { _ in nil }
         XCTAssertEqual(rows.items.map(\.id), chats.map(\.id))
 
         rows.update(live: [chats[1]], failedIDs: []) { _ in .kept }
         XCTAssertEqual(rows.items.map(\.id), chats.map(\.id))
         XCTAssertEqual(rows.items.first?.outcome, .kept)
         XCTAssertEqual(rows.items.last?.state, .waiting)
+    }
+
+    func testReceiptBridgesFirstSnapshotButRemovedFilesDontRemainInProgress() {
+        let path = "/vault/drops/documents/notes.md"
+        var rows = IngestRows()
+        rows.add([QueueItem(id: path, displayName: "notes.md", state: .waiting, since: Date())])
+        rows.update(live: [], failedIDs: [], justSubmitted: [path]) { _ in nil }
+        XCTAssertEqual(rows.items.first?.state, .waiting)
+        rows.update(live: [QueueItem(id: path, displayName: "notes.md", state: .processing, since: Date())],
+                    failedIDs: []) { _ in nil }
+        XCTAssertEqual(rows.items.first?.state, .processing)
+        rows.update(live: [], failedIDs: []) { _ in nil }
+        XCTAssertTrue(rows.items.isEmpty)
     }
 
     func testResubmittingAFileReplacesItsPreviousCompletion() {

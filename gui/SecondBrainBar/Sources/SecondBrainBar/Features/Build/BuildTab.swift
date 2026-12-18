@@ -92,7 +92,6 @@ struct BuildTab: View {
             PaginatedList(items: store.stagedForBuild, expansionKey: "build.staged") { source in
                 StagedRow(
                     name: source.displayName,
-                    costText: source.estimatedCostUSD.map(formatEstimate) ?? "",
                     isChat: isConversation(source.id),
                     onSkip: isConversation(source.id) ? { skip(source.id) } : nil,
                     isBuilding: building.contains(source.id),
@@ -114,7 +113,6 @@ struct BuildTab: View {
             PaginatedList(items: store.setAside, expansionKey: "build.setAside") { source in
                 StagedRow(
                     name: source.displayName,
-                    costText: source.estimatedCostUSD.map(formatEstimate) ?? "",
                     deferReason: source.deferReason,
                     onRetry: source.canRetry ? { retry(source.id) } : nil,
                     isChat: isConversation(source.id),

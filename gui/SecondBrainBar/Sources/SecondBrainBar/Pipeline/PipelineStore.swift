@@ -1,16 +1,17 @@
 import Foundation
 import Combine
 
-/// Tracks backend snapshots with independent progress for concurrent ingest and build jobs.
+/// Tracks parse, triage, and build progress independently in each desktop snapshot.
 @MainActor
 final class PipelineStore: ObservableObject {
     @Published private(set) var state: AppState?
-    @Published private(set) var ingestStatus: PipelineStatus?
+    @Published private(set) var triageStatus: TriageStatus? {
+        didSet { if triageStatus?.error != oldValue?.error { dismissedTriageError = nil } }
+    }
     @Published private(set) var buildStatus: PipelineStatus?
-    @Published private(set) var jobs: [JobResponse] = []
     @Published private(set) var imports: [ImportFile] = []
     @Published private(set) var triage: [TriageRow] = []
-    @Published private(set) var runRecord: RunRecord?
+    @Published private(set) var lastBuild: BuildRun?
     @Published private(set) var groupingPlan: ClusterPlan?
     @Published private(set) var buildActions: [BuildLogEntry] = []
     @Published private(set) var compilationProvider = ""
@@ -24,7 +25,8 @@ final class PipelineStore: ObservableObject {
     @Published private var connectionErrorDismissed = false
     @Published var actionError: String?
     @Published private var removingSources: Set<String> = []
-    @Published private var dismissedRuns: [String: String]
+    @Published private var dismissedBuild: String?
+    @Published private var dismissedTriageError: String?
     let api: BackendClient
     private let backendStartup: Task<Void, Error>?
     private var updates: Task<Void, Never>?
@@ -38,7 +40,7 @@ final class PipelineStore: ObservableObject {
     init(config: AppConfig, api: BackendClient? = nil, backendStartup: Task<Void, Error>? = nil) {
         self.api = api ?? BackendClient(config: config)
         self.backendStartup = backendStartup
-        dismissedRuns = UserDefaults.standard.dictionary(forKey: Self.dismissedKey) as? [String: String] ?? [:]
+        dismissedBuild = UserDefaults.standard.dictionary(forKey: Self.dismissedKey)?["compile"] as? String
     }
 
     deinit { updates?.cancel() }
@@ -74,16 +76,28 @@ final class PipelineStore: ObservableObject {
         }
     }
 
-    var status: PipelineStatus? { buildStatus ?? ingestStatus }
-    var isActive: Bool { ingestStatus != nil || buildStatus != nil }
+    private var triagePaths: Set<String> {
+        var paths = Set(state?.pendingTriage ?? [])
+        if let current = triageStatus?.current_source { paths.insert(current) }
+        return paths
+    }
+    var ingestQueueCount: Int {
+        imports.lazy.filter { $0.status == "pending" || $0.status == "processing" }.count + triagePaths.count
+    }
+    var triageQueue: [QueueItem] {
+        let current = triageStatus?.current_source
+        let started = backendDate(triageStatus?.started_at)
+        return triagePaths.sorted().map { path in
+            QueueItem(id: path, displayName: (path as NSString).lastPathComponent,
+                      state: path == current ? .triaging : .waiting, since: path == current ? started : nil)
+        }
+    }
     var isCompiling: Bool { buildStatus?.phase == "compile" }
     var isGrouping: Bool { buildStatus?.phase == "cluster" }
     var locked: Bool { buildStatus != nil }
     var stagedForBuild: [StagedSource] { (state?.staged ?? []).filter { $0.deferReason == nil && !isRemoving($0.id) } }
     var setAside: [StagedSource] { (state?.staged ?? []).filter { $0.deferReason != nil && !isRemoving($0.id) } }
-    var pendingTriage: [String] { state?.pendingTriage ?? [] }
     var builtCount: Int { state?.builtCount ?? 0 }
-    var needsReviewCount: Int { state?.needsReviewCount ?? 0 }
     var skippedCount: Int { state?.skippedCount ?? 0 }
     var stateStamp: String { state?.generatedAt ?? "" }
     var stale: Bool { state?.stale ?? false }
@@ -93,7 +107,6 @@ final class PipelineStore: ObservableObject {
     var awaitingFirstSnapshot: Bool { state == nil && connectionError == nil }
     var buildingSources: Set<String> { Set(buildProgress?.currentSources ?? []) }
     var buildProgress: PipelineStatus? { isCompiling ? buildStatus : nil }
-    var triageProgress: PipelineStatus? { ingestStatus?.phase == "triage" ? ingestStatus : nil }
     var estimatedCostUSD: Double? { state?.estimatedCostUSD }
     /// Retries of the same failure stay silent until the error changes or the connection recovers.
     var connectionNotice: String? { connectionErrorDismissed ? nil : connectionError }
@@ -106,7 +119,11 @@ final class PipelineStore: ObservableObject {
         case .disconnected, .failed: return false
         }
     }
-    func ingestFailureReason(for path: String) -> String? { state?.ingestFailures[path] }
+    var triageNotice: String? {
+        guard let error = triageStatus?.error, !error.isEmpty, error != dismissedTriageError else { return nil }
+        return error
+    }
+    func dismissTriageError() { dismissedTriageError = triageStatus?.error }
     func isRemoving(_ path: String) -> Bool { removingSources.contains(path) }
 
     func refreshNow() async {
@@ -125,15 +142,13 @@ final class PipelineStore: ObservableObject {
     }
 
     private func apply(_ snapshot: DesktopSnapshot) {
-        func active(_ lane: String) -> PipelineStatus? {
-            let pending = snapshot.jobs.filter { $0.job.lane == lane && $0.job.isActive }
-            return (pending.first { $0.job.status == "running" } ?? pending.last).map(PipelineStatus.init)
-        }
-        jobs = snapshot.jobs.map(\.job)
+        let builds = snapshot.jobs.filter { $0.job.kind == "build" || $0.job.kind == "preview" }
+        let active = builds.filter { $0.job.isActive }
+        buildStatus = (active.first { $0.job.status == "running" } ?? active.last).map(PipelineStatus.init)
+        lastBuild = builds.first { !$0.job.isActive }?.job.buildRun
         imports = snapshot.imports
         triage = snapshot.triage.filter(\.available).compactMap(\.row)
-        ingestStatus = active("ingest")
-        buildStatus = active("build")
+        triageStatus = snapshot.triage_status
         groupingPlan = snapshot.grouping_plan
         buildActions = snapshot.build_actions.compactMap(\.entry)
         compilationProvider = snapshot.compilation_provider
@@ -141,9 +156,6 @@ final class PipelineStore: ObservableObject {
         if compilationProvider.isEmpty { buildModels = .disconnected }
         compilationModel = snapshot.compilation_model
         inferenceStatus = snapshot.inference
-        runRecord = RunRecord(
-            ingest: jobs.first { $0.lane == "ingest" && !$0.isActive }?.stageRun,
-            compile: jobs.first { $0.lane == "build" && !$0.isActive && $0.kind != "index" }?.stageRun)
         state = snapshot.state
         connected = true
         connectionError = nil
@@ -217,7 +229,7 @@ final class PipelineStore: ObservableObject {
         perform { try await self.api.send("/jobs/\(jobID)/cancel", method: "POST") }
     }
     func retryIngestion(_ path: String) {
-        perform { try await self.api.send("/ingestion/runs", method: "POST", body: ["file_path": path]) }
+        perform { try await self.api.send("/imports/retry", method: "POST", body: ["file_path": path]) }
     }
     func setTriage(_ path: String, decision: String) {
         perform { try await self.api.send("/triage", method: "PATCH", body: ["raw_paths": [path], "decision": decision]) }
@@ -237,14 +249,13 @@ final class PipelineStore: ObservableObject {
             catch { actionError = error.localizedDescription }
         }
     }
-    func notice(for stage: PipelineStage) -> RunNotice? {
-        guard !(stage == .ingest ? ingestStatus != nil : buildStatus != nil),
-              let run = runRecord?.run(for: stage), run.needsAttention,
-              dismissedRuns[stage.rawValue] != run.finishedAt else { return nil }
-        return RunNotice(stage: stage, run: run)
+    var buildNotice: BuildRun? {
+        guard buildStatus == nil, let lastBuild, lastBuild.needsAttention,
+              lastBuild.finishedAt != dismissedBuild else { return nil }
+        return lastBuild
     }
-    func dismiss(_ notice: RunNotice) {
-        dismissedRuns[notice.stage.rawValue] = notice.run.finishedAt
-        UserDefaults.standard.set(dismissedRuns, forKey: Self.dismissedKey)
+    func dismiss(_ notice: BuildRun) {
+        dismissedBuild = notice.finishedAt
+        UserDefaults.standard.set(["compile": notice.finishedAt], forKey: Self.dismissedKey)
     }
 }

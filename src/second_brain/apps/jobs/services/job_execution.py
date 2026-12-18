@@ -2,11 +2,11 @@
 
 import json
 
+from second_brain.apps.compilation.services.build_snapshots import snapshot_dir
 from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.outcomes import StageOutcome
 from second_brain.apps.jobs.services import job_progress
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
-from second_brain.django_config.paths import get_vault_paths
 from second_brain.django_config.vault_storage import atomic_write, vault_lock
 from second_brain.file_hashing import hash_file
 
@@ -17,7 +17,7 @@ def execute_job(job: Job) -> dict:
     Parameters
     ----------
     job: Job
-        RUNNING attempt owned by this lane process. Credentials are read afresh from
+        RUNNING attempt owned by the build worker. Credentials are read afresh from
         Keychain when compilation needs them and are never copied into the job.
 
     Returns
@@ -26,19 +26,7 @@ def execute_job(job: Job) -> dict:
         Operation counts/outcome. Domain exceptions propagate to the worker's handler.
     """
     config = get_pipeline_config(job.config_snapshot)
-    if job.kind == "ingest":
-        from second_brain.apps.ingestion.services.ingestion_runs import run_ingestion
-
-        return run_ingestion(config, job.payload)
-
-    if job.kind == "index":
-        from second_brain.apps.wiki.services.search_index import SearchIndex
-
-        index = SearchIndex(config.search_db_path)
-        index.sync_from_wiki(config.wiki_dir)
-        return {"embedded_pages": index.embed_pending()}
-
-    root = get_vault_paths().backend_dir / "jobs" / str(job.pk) / "raw"
+    root = snapshot_dir(job.pk)
     for relative, digest in job.payload["hashes"].items():
         if hash_file(root / relative) != digest:
             raise ValueError("Captured build inputs changed; submit a new build.")

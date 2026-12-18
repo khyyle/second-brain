@@ -11,10 +11,9 @@ from second_brain.apps.inference.services.worker_status import WorkerStatus, wri
 from second_brain.apps.library.services import desktop_events
 
 
-def test_snapshot_includes_both_workers_and_latest_outcomes(api_client, job_factory):
+def test_snapshot_includes_active_build_and_latest_outcome(api_client, job_factory):
     old = job_factory(status="failed")
     latest = job_factory(status="succeeded")
-    ingest = job_factory(kind="ingest", status="running", progress={"phase": "triage"})
     build = job_factory(
         status="running",
         progress={"phase": "compile"},
@@ -25,9 +24,9 @@ def test_snapshot_includes_both_workers_and_latest_outcomes(api_client, job_fact
     assert result.status_code == 200
     body = result.json()
     jobs = {entry["job"]["id"]: entry for entry in body["jobs"]}
-    assert set(jobs) == {str(latest.pk), str(ingest.pk), str(build.pk)}
+    assert set(jobs) == {str(latest.pk), str(build.pk)}
     assert str(old.pk) not in jobs
-    assert jobs[str(ingest.pk)]["progress"] == {"phase": "triage"}
+    assert body["triage_status"] is None
     assert jobs[str(build.pk)]["progress"] == {"phase": "compile"}
     assert "payload" not in jobs[str(build.pk)]["job"]
     assert "config_snapshot" not in jobs[str(build.pk)]["job"]
@@ -56,7 +55,8 @@ def test_notifications_cover_worker_writes_and_atomic_renames(tmp_path):
                 str(tmp_path / f".backend/inference-{purpose}.json"),
             )
         )
-    assert len(changes) == 6
+    handler.on_any_event(FileModifiedEvent(str(tmp_path / ".backend/ingest-worker.json")))
+    assert len(changes) == 7
     for name in (
         "manifest.db-shm",
         ".backend/locks/worker-build.lock",
@@ -66,7 +66,7 @@ def test_notifications_cover_worker_writes_and_atomic_renames(tmp_path):
     ):
         handler.on_any_event(FileModifiedEvent(str(tmp_path / name)))
     handler.on_any_event(FileOpenedEvent(str(tmp_path / "raw/documents/a.md")))
-    assert len(changes) == 6
+    assert len(changes) == 7
 
 
 def test_inference_changes_update_snapshots_and_match_status_endpoint(api_client, config):
@@ -143,15 +143,11 @@ async def test_stream_deduplicates_and_reconciles_missed_changes(
 
 
 def test_snapshot_ignores_clock_only_changes(config, job_factory):
-    from django.utils import timezone
-
     from second_brain.apps.jobs.models import Job
 
     job = job_factory(status="running", progress={"current": 1, "updated_at": "old"})
     first_payload, first_signature = desktop_events.read_snapshot()
-    Job.objects.filter(pk=job.pk).update(
-        heartbeat_at=timezone.now(), progress={"current": 1, "updated_at": "new"}
-    )
+    Job.objects.filter(pk=job.pk).update(progress={"current": 1, "updated_at": "new"})
     second_payload, second_signature = desktop_events.read_snapshot()
     assert first_payload != second_payload
     assert first_signature == second_signature

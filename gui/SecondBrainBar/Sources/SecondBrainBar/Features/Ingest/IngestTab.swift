@@ -74,7 +74,6 @@ struct IngestTab: View {
                 PaginatedList(items: failed, expansionKey: "ingest.failed") { item in
                     QueueRow(
                         item: item,
-                        failureReason: store.ingestFailureReason(for: item.id),
                         onOpen: { open(item.id) },
                         onRemove: isDropped(item.id) ? { remove(item.id) } : nil,
                         onRetry: { retry(item.id) }
@@ -102,23 +101,9 @@ struct IngestTab: View {
             refreshQueue()
         }
         .onChange(of: store.stateStamp) { _ in
+            refreshQueue()
             refreshReview()
             refreshSkipped()
-        }
-    }
-
-    /// Pending chats remain listed even when there is no active heartbeat.
-    private var triageQueue: [QueueItem] {
-        let progress = store.triageProgress
-        let current = Set(progress?.currentSources ?? [])
-        let pending = Set(store.pendingTriage + (progress?.currentSources ?? []) + (progress?.queuedSources ?? []))
-        return pending.sorted().map { path in
-            QueueItem(
-                id: path,
-                displayName: (path as NSString).lastPathComponent,
-                state: current.contains(path) ? .triaging : .waiting,
-                since: progress?.currentStartedAt ?? Date()
-            )
         }
     }
 
@@ -127,8 +112,9 @@ struct IngestTab: View {
             .filter { !store.isRemoving($0.id) }
         withAnimation(.easeOut(duration: 0.3)) {
             rows.update(
-                live: triageQueue + queue.filter { $0.state != .failed },
+                live: store.triageQueue + queue.filter { $0.state != .failed },
                 failedIDs: Set(queue.filter { $0.state == .failed }.map(\.id)),
+                justSubmitted: Set(intake.added?.files.map(\.id) ?? []),
                 outcome: { item in outcome(of: item) }
             )
         }

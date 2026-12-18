@@ -299,15 +299,32 @@ class SearchIndex:
         DependencyError
             The configured vector index could not load sqlite-vec.
         """
+        saved, _ = self._embed_batch(limit=limit, after=None)
+        return saved
+
+    def embed_next_pending(self, *, after: str | None) -> str | None:
+        """Try one pending page after the given stem (None starts a pass).
+
+        Return the attempted stem even when the model rejects the content or a concurrent
+        edit invalidates the vector. None means no later pending page remains in this pass.
+        """
+        _, attempted = self._embed_batch(limit=1, after=after)
+        return attempted
+
+    def _embed_batch(self, *, limit: int | None, after: str | None) -> tuple[int, str | None]:
         query = (
             "SELECT m.stem, m.title, m.content_hash, f.content "
             "FROM wiki_meta m JOIN wiki_fts f ON f.stem = m.stem "
-            f"WHERE {PENDING_EMBEDDING}"
+            f"WHERE ({PENDING_EMBEDDING})"
         )
-        params: tuple = ()
+        params = []
+        if after is not None:
+            query += " AND m.stem > ?"
+            params.append(after)
+        query += " ORDER BY m.stem"
         if limit is not None:
             query += " LIMIT ?"
-            params = (limit,)
+            params.append(limit)
         with self._vec_conn() as conn:
             # Keyword sync removes page metadata immediately, even without sqlite-vec.
             # Its vectors are already excluded from queries; reclaim them on this pass.
@@ -339,7 +356,7 @@ class SearchIndex:
 
         if embedded_count:
             logger.info("Embedded %d pending page(s)", embedded_count)
-        return embedded_count
+        return embedded_count, pending[-1]["stem"] if pending else None
 
     def _run_fts(self, match_expr: str, limit: int) -> list[sqlite3.Row] | None:
         """Run one FTS5 MATCH query; return ``None`` on a syntax error."""

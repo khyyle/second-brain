@@ -8,15 +8,6 @@ private enum Tab: String, CaseIterable, Identifiable {
     case domains = "Domains"
     case overview = "Overview"
     var id: String { rawValue }
-
-    /// The pipeline stage whose run outcome this tab owns.
-    var stage: PipelineStage? {
-        switch self {
-        case .ingest: return .ingest
-        case .build: return .compile
-        case .domains, .overview: return nil
-        }
-    }
 }
 
 /// Root popover view.
@@ -61,11 +52,6 @@ struct ContentView: View {
         }
     }
 
-    /// The run notice for the selected tab's own stage, if it has one.
-    private var currentNotice: RunNotice? {
-        tab.stage.flatMap { store.notice(for: $0) }
-    }
-
     private var main: some View {
         VStack(alignment: .leading, spacing: 10) {
             tabBar
@@ -80,7 +66,7 @@ struct ContentView: View {
             footer
         }
         .padding(14)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: currentNotice?.id)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.buildNotice?.finishedAt)
     }
 
     private func select(_ target: Tab) {
@@ -107,8 +93,8 @@ struct ContentView: View {
 
     private func tabSegment(_ t: Tab) -> some View {
         let selected = tab == t
-        let badge = badgeCount(for: t)
-        let notice = t.stage.flatMap { store.notice(for: $0) }
+        let badge = t == .ingest ? store.ingestQueueCount : 0
+        let notice = t == .build ? store.buildNotice : nil
         return HStack(spacing: 4) {
             Text(t.rawValue)
                 .font(Theme.Font.body(11.5, weight: selected ? .semibold : .regular))
@@ -118,12 +104,12 @@ struct ContentView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(notice.tint)
             }
-            if let count = badge {
-                Text("\(count)")
+            if badge > 0 {
+                Text("\(badge)")
                     .font(Theme.Font.meta(9).weight(.semibold))
-                    .foregroundStyle(Theme.Colors.accentAmber)
+                    .foregroundStyle(Theme.Colors.textSecondary)
                     .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Capsule().fill(Theme.Colors.accentAmber.opacity(0.16)))
+                    .background(Capsule().fill(Theme.Colors.textSecondary.opacity(0.14)))
             }
         }
         .frame(maxWidth: .infinity)
@@ -143,21 +129,11 @@ struct ContentView: View {
         .accessibilityLabel(tabAccessibilityLabel(t, badge: badge, notice: notice))
     }
 
-    private func tabAccessibilityLabel(_ t: Tab, badge: Int?, notice: RunNotice?) -> String {
+    private func tabAccessibilityLabel(_ t: Tab, badge: Int, notice: BuildRun?) -> String {
         var parts = [t.rawValue]
         if let notice { parts.append(notice.headline) }
-        if let badge { parts.append("\(badge) chats need review") }
+        if badge > 0 { parts.append("\(badge) \(badge == 1 ? "item" : "items") in the ingest queue") }
         return parts.joined(separator: ", ")
-    }
-
-    private func badgeCount(for tab: Tab) -> Int? {
-        switch tab {
-        case .ingest:
-            let count = store.needsReviewCount
-            return count > 0 ? count : nil
-        case .build, .domains, .overview:
-            return nil
-        }
     }
 
     @ViewBuilder
@@ -209,7 +185,9 @@ struct ContentView: View {
             // With nothing on screen there is no earlier state for "latest" to compare against.
             NoticeBanner(headline: store.hasState ? "Couldn't load the latest state" : "Couldn't load the library",
                          reason: error, onDismiss: store.dismissConnectionError)
-        } else if let notice = currentNotice {
+        } else if tab == .ingest, let error = store.triageNotice {
+            NoticeBanner(headline: "Couldn't triage a chat", reason: error, onDismiss: store.dismissTriageError)
+        } else if tab == .build, let notice = store.buildNotice {
             RunOutcomeBanner(notice: notice, onDismiss: { store.dismiss(notice) })
         }
     }
@@ -228,14 +206,14 @@ struct ContentView: View {
         }
     }
 
-    private var footer: some View {
+    var footer: some View {
         HStack(spacing: 9) {
             FooterStatus()
-                .layoutPriority(1)
             Spacer(minLength: 6)
             TextAction(title: "Reveal", help: "Show the Second Brain folder in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([config.vaultRoot])
             }
+            .fixedSize()
             IconAction(systemName: "gearshape", help: "Settings", action: openSettings)
         }
     }

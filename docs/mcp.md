@@ -44,7 +44,7 @@ Every wiki page records the raw documents it was compiled from, so a claim can a
 
 ## Capturing new material
 
-- **`capture_note`** writes a freeform insight from the conversation into the drop queue and requests ingestion. The resulting source waits for a manual build. It does not author a finished page directly: the next build titles it, places it, and links it into the graph.
+- **`capture_note`** records a freeform insight from the conversation in the same file queue as other imports. The resulting source waits for a manual build. It does not author a finished page directly: the next build titles it, places it, and links it into the graph.
 
 
 ## Tool reference

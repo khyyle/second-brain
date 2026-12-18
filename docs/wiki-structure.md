@@ -65,7 +65,7 @@ Everything in the right column can be regenerated from the left. Deleting it cos
 | `page_cache` | per-PDF-page OCR cache, keyed by image hash |
 | `deferred_sources` | sources set aside by a build, with reasons and version hashes |
 | `dismissed_duplicates` | wiki page pairs dismissed from duplicate findings |
-| `jobs_job` | one record per job attempt: status, captured settings, progress, results, and retry links |
+| `jobs_job` | one record per build or grouping-preview attempt: status, captured settings, progress and result |
 
 `search.db`: *wiki-derived index* that rebuilds from `wiki/` at any time
 

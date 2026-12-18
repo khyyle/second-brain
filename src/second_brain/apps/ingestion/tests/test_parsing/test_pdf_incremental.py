@@ -97,13 +97,9 @@ def test_second_run_with_unchanged_pages_hits_cache(
         force_lane="chandra",
         manifest=manifest,
     )
-    manifest.mark_processing(pdf_path, "goodnotes")
-    manifest.mark_complete(
-        pdf_path,
-        parse_lane="chandra",
-        raw_output=str(first.md_path.relative_to(config.raw_dir)),
-        content_hash=first.content_hash,
-    )
+    previous = manifest.record_pending(pdf_path, "goodnotes")
+    previous.content_hash = first.content_hash
+    previous.save(update_fields=["content_hash"])
 
     fake_again = _install_fake_chandra(monkeypatch, pages)
     second = process_pdf_sync(
@@ -140,13 +136,9 @@ def test_partial_change_ocrs_only_new_pages(
         force_lane="chandra",
         manifest=manifest,
     )
-    manifest.mark_processing(pdf_path, "goodnotes")
-    manifest.mark_complete(
-        pdf_path,
-        parse_lane="chandra",
-        raw_output=str(first.md_path.relative_to(config.raw_dir)),
-        content_hash=first.content_hash,
-    )
+    previous = manifest.record_pending(pdf_path, "goodnotes")
+    previous.content_hash = first.content_hash
+    previous.save(update_fields=["content_hash"])
 
     expanded = _make_pages([b"png-A", b"png-B", b"png-C", b"png-D"])
     fake = _install_fake_chandra(monkeypatch, expanded)

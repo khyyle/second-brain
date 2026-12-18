@@ -28,11 +28,12 @@ struct IngestRows {
         items.removeAll { $0.id == path }
     }
 
-    /// A missing progress snapshot is not a completion; rows leave only after
-    /// an explicit outcome, a failure, or a removal.
+    /// A just-submitted file can arrive in the receipt before its first snapshot.
+    /// Otherwise a missing row without an outcome has been removed, not completed.
     mutating func update(
         live: [QueueItem],
         failedIDs: Set<String>,
+        justSubmitted: Set<String> = [],
         outcome: (QueueItem) -> QueueItem.Outcome?
     ) {
         let now = Date()
@@ -40,13 +41,14 @@ struct IngestRows {
         let known = Set(items.map(\.id))
         var next: [QueueItem] = []
         for item in items {
-            if item.state.isFinished {
-                if now.timeIntervalSince(item.since) < Self.finishedVisibleFor {
+            if failedIDs.contains(item.id) { continue }
+            if let current = liveByID[item.id] {
+                next.append(current)
+            } else if item.state.isFinished {
+                if let since = item.since, now.timeIntervalSince(since) < Self.finishedVisibleFor {
                     next.append(item)
                 }
-            } else if let current = liveByID[item.id] {
-                next.append(current)
-            } else if !failedIDs.contains(item.id), let outcome = outcome(item) {
+            } else if let outcome = outcome(item) {
                 next.append(QueueItem(
                     id: item.id,
                     displayName: item.displayName,
@@ -54,8 +56,7 @@ struct IngestRows {
                     since: now,
                     outcome: outcome
                 ))
-            } else if !failedIDs.contains(item.id) {
-                // Queue membership survives gaps between progress snapshots.
+            } else if justSubmitted.contains(item.id) {
                 next.append(item)
             }
         }

@@ -12,12 +12,6 @@ final class AppStateTests: XCTestCase {
         XCTAssertNil(try decode(state).estimatedCostUSD)
 
         state["estimated_cost_usd"] = 1.25
-        state["staged"] = [
-            ["rel": "priced.md", "estimated_cost_usd": 0.5],
-            ["rel": "unknown.md", "estimated_cost_usd": NSNull()],
-        ]
-        let priced = try decode(state)
-        XCTAssertEqual(priced.estimatedCostUSD, 1.25)
-        XCTAssertEqual(priced.staged.map(\.estimatedCostUSD), [0.5, nil])
+        XCTAssertEqual(try decode(state).estimatedCostUSD, 1.25)
     }
 }

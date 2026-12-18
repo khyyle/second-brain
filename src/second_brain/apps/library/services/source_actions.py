@@ -1,10 +1,12 @@
 """Delete and restage raw sources while keeping file moves and related records consistent."""
 
+from pathlib import Path
 from uuid import uuid4
 
 from django.db import transaction
 
 from second_brain.apps.compilation.models import CompiledSource, DeferredSource
+from second_brain.apps.ingestion.services.parsing.parsed_output import is_parse_sidecar
 from second_brain.apps.library.errors import SourceConflictError, SourceNotFoundError
 from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.apps.library.services.source_files import (
@@ -41,10 +43,10 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
 
     Notes
     -----
-    Removes matching Source, TriageDecision, CompiledSource, and DeferredSource rows
-    in one database transaction.
+    Removes provenance for the deleted output plus its triage and build records in
+    one transaction. A queued replacement retains its independent queue entry.
     Repeating a deletion succeeds. Shared page-cache entries and original watched
-    files are preserved. A failed database write/commit restores the moved raw file.
+    files are preserved. A failed database write/commit restores both parser outputs.
     Filesystem/database failures propagate. This service must own the outer database
     transaction so file recovery also covers commit failure; it is not crash recovery.
     """
@@ -56,11 +58,22 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
         require_sources_idle([raw_path])
         active, skipped = source_locations(paths.data_dir, raw_path)
         source = active if active.exists() else skipped
-        if source.exists():
+        sources = Source.objects.filter(raw_output=raw_path)
+        has_markdown = source.exists()
+        if has_markdown or sources.exists():
             trash = checked_path(paths.data_dir, ".trash", uuid4().hex, raw_path)
-            files.move(source, trash)
+            if has_markdown:
+                files.move(source, trash)
+            # Skipped chats keep metadata in the active lane. Leaving it behind
+            # reserves the filename on reimport.
+            metadata = Path(raw_path).with_suffix(".json")
+            sidecar = checked_path(paths.data_dir, "raw", str(metadata))
+            if is_parse_sidecar(sidecar):
+                files.move(sidecar, trash.with_suffix(".json"))
         # Related records use raw paths without foreign keys; delete each explicitly.
-        Source.objects.filter(raw_output=raw_path).delete()
+        sources.filter(status__in=["complete", "duplicate"]).delete()
+        # Forget the old output, not a newer submission, failure, or removal.
+        sources.update(raw_output=None, parse_lane=None, content_hash=None)
         TriageDecision.objects.filter(raw_path=raw_path).delete()
         CompiledSource.objects.filter(raw_path=raw_path).delete()
         DeferredSource.objects.filter(raw_path=raw_path).delete()

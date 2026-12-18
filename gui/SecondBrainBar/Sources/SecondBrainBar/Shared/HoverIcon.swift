@@ -18,6 +18,7 @@ struct HoverIcon: View {
                 .foregroundStyle(hovering ? Theme.Colors.textPrimary : restTint)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(help)
         .help(help)
         .onHover { hovering = $0 }
     }

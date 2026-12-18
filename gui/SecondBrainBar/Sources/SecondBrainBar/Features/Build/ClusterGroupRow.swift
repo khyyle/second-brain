@@ -10,6 +10,7 @@ struct ClusterGroupRow: View {
     let onOpen: (String) -> Void
     @State private var expanded = false
     @State private var hovering = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @EnvironmentObject private var store: PipelineStore
 
     private var isMulti: Bool { group.members.count > 1 }
@@ -98,9 +99,10 @@ struct ClusterGroupRow: View {
     // single-source row instead reveals its remove button on hover.
     @ViewBuilder
     private var trailing: some View {
+        let showActions = hovering || (voiceOver && !store.locked)
         if isMulti {
-            TrailingReserve(hovering: hovering) {
-                detail
+            TrailingReserve(hovering: showActions) {
+                if isBuilding { BuildElapsed() }
             } hover: {
                 Button(isSplit ? "Merge" : "Split") {
                     overrides.toggleSplit(group.id)
@@ -110,29 +112,15 @@ struct ClusterGroupRow: View {
                 .disabled(store.locked)
             }
         } else {
-            TrailingReserve(hovering: hovering) {
-                detail
+            TrailingReserve(hovering: showActions) {
+                if isBuilding { BuildElapsed() }
             } hover: {
                 HoverIcon(systemName: "xmark.circle.fill",
-                          help: "Remove from staging (moves the file to Trash)") {
+                          help: "Remove \(cleanName(group.title)) from staging (moves the file to Trash)") {
                     onRemove(group.members.first?.rel ?? "")
                 }
                 .disabled(store.locked)
             }
-        }
-    }
-
-    // A queued group shows its estimate; the one being built shows what it
-    // has actually taken so far.
-    @ViewBuilder
-    private var detail: some View {
-        if isBuilding {
-            BuildElapsed()
-        } else {
-            Text(group.estimatedCostUSD.map(formatEstimate) ?? "")
-                .font(Theme.Font.meta(9.5))
-                .foregroundStyle(Theme.Colors.textTertiary)
-                .monospacedDigit()
         }
     }
 }

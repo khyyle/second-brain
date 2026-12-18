@@ -140,8 +140,8 @@ final class PipelineStoreTests: XCTestCase {
         await fulfillment(of: [rejected], timeout: 2)
         errorObservation.cancel()
         XCTAssertEqual(store.actionError, reason)
-        XCTAssertNil(store.runRecord)
-        XCTAssertTrue(store.jobs.isEmpty)
+        XCTAssertNil(store.lastBuild)
+        XCTAssertNil(store.buildStatus)
 
         reject = false
         let refreshed = expectation(description: "Accepted build refreshes state")
@@ -164,30 +164,72 @@ final class PipelineStoreTests: XCTestCase {
         }
         let store = PipelineStore(config: harness.config, api: harness.client)
         await store.refreshNow()
-        XCTAssertTrue(store.isActive)
+        XCTAssertTrue(store.isCompiling)
         running = false
         await store.refreshNow()
-        XCTAssertFalse(store.isActive)
         XCTAssertNil(store.buildStatus)
-        XCTAssertEqual(store.runRecord?.compile?.reason, "Provider unavailable")
+        XCTAssertEqual(store.buildNotice?.reason, "Provider unavailable")
     }
 
     @MainActor
-    func testIngestAndBuildProgressRemainIndependent() async throws {
-        let harness = try APITestHarness { request in
-            XCTAssertEqual(request.url!.path, "/v1/desktop-state")
-            return (200, APIFixtures.desktop(jobs: [
-                ["job": APIFixtures.job(id: "ingest-1", kind: "ingest"),
-                 "progress": ["phase": "triage", "current_sources": ["chatgpt/a.md"]]],
-                ["job": APIFixtures.job(),
-                 "progress": ["phase": "compile", "current_sources": ["documents/b.md"]]],
-            ]))
-        }
+    func testConcurrentParseTriageAndBuildUseTheirOwnSources() async throws {
+        var snapshot = APIFixtures.desktop(staged: ["documents/b.md"], jobs: [
+            ["job": APIFixtures.job(), "progress": ["phase": "compile", "current_sources": ["documents/b.md"]]],
+        ])
+        var state = try XCTUnwrap(snapshot["state"] as? [String: Any])
+        state["pending_triage"] = ["chatgpt/a.md", "chatgpt/next.md"]
+        snapshot["state"] = state
+        snapshot["imports"] = [APIFixtures.importFile(path: "/vault/drops/documents/c.pdf", status: "processing"),
+                               APIFixtures.importFile(), APIFixtures.importFile(path: "/vault/drops/documents/b.md", status: "complete")]
+        snapshot["triage_status"] = ["current_source": "chatgpt/a.md", "started_at": APIFixtures.timestamp, "error": NSNull()]
+        let harness = try APITestHarness { _ in (200, snapshot) }
         let store = PipelineStore(config: harness.config, api: harness.client)
         await store.refreshNow()
         XCTAssertTrue(store.connected)
-        XCTAssertEqual(store.triageProgress?.currentSources, ["chatgpt/a.md"])
-        XCTAssertEqual(store.buildProgress?.currentSources, ["documents/b.md"])
+        XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state), [.processing, .waiting])
+        XCTAssertEqual(store.triageQueue.map(\.state), [.triaging, .waiting])
+        XCTAssertEqual(store.ingestQueueCount, 4) // Two imports and two chats, including the active chat only once.
+        XCTAssertEqual(store.triageQueue.first?.since, backendDate(APIFixtures.timestamp))
+        XCTAssertEqual(store.buildingSources, ["documents/b.md"])
+
+        snapshot["imports"] = [APIFixtures.importFile()]
+        snapshot["triage_status"] = NSNull()
+        snapshot["jobs"] = [["job": APIFixtures.job(kind: "index"), "progress": ["phase": "index"]]]
+        await store.refreshNow()
+        XCTAssertEqual(IngestQueue.queue(imports: store.imports).map(\.state), [.waiting])
+        XCTAssertEqual(store.triageQueue.map(\.state), [.waiting, .waiting])
+        XCTAssertEqual(store.ingestQueueCount, 3)
+        XCTAssertFalse(store.locked)
+        XCTAssertNil(store.buildStatus)
+
+        state["pending_triage"] = []
+        state["needs_review"] = 2
+        snapshot["state"] = state
+        snapshot["imports"] = ["complete", "duplicate", "failed"].map { APIFixtures.importFile(status: $0) }
+        await store.refreshNow()
+        XCTAssertEqual(store.ingestQueueCount, 0)
+    }
+
+    @MainActor
+    func testTriageErrorSurvivesRefreshUntilDismissedAndCanRecurAfterRecovery() async throws {
+        var error: String? = "Local model unavailable."
+        let harness = try APITestHarness { _ in
+            var snapshot = APIFixtures.desktop()
+            snapshot["triage_status"] = ["current_source": NSNull(), "started_at": NSNull(), "error": error as Any]
+            return (200, snapshot)
+        }
+        let store = PipelineStore(config: harness.config, api: harness.client)
+        await store.refreshNow()
+        XCTAssertEqual(store.triageNotice, error)
+        XCTAssertTrue(store.triageQueue.isEmpty)
+        store.dismissTriageError()
+        await store.refreshNow()
+        XCTAssertNil(store.triageNotice)
+        error = nil
+        await store.refreshNow()
+        error = "Local model unavailable."
+        await store.refreshNow()
+        XCTAssertEqual(store.triageNotice, error)
     }
 
     @MainActor
@@ -212,6 +254,40 @@ final class PipelineStoreTests: XCTestCase {
         XCTAssertEqual(store.buildStatus?.id, "next-build")
         store.requestStop(jobID: clicked.id)
         await fulfillment(of: [cancelled], timeout: 2)
+    }
+
+    @MainActor
+    func testRetrySendsTheFailedFilePathAndRefreshesItsState() async throws {
+        let path = "/vault/drops/documents/needs repair.pdf"
+        var status = "failed"
+        let harness = try APITestHarness { request -> (Int, Any) in
+            if request.httpMethod == "POST" {
+                XCTAssertEqual(request.url?.path, "/v1/imports/retry")
+                let json: Any
+                if let data = request.httpBody { json = try JSONSerialization.jsonObject(with: data) }
+                else {
+                    let stream = try XCTUnwrap(request.httpBodyStream)
+                    stream.open(); defer { stream.close() }
+                    json = try JSONSerialization.jsonObject(with: stream)
+                }
+                XCTAssertEqual(json as? [String: String], ["file_path": path])
+                status = "pending"
+                return (202, APIFixtures.importFile(path: path, status: status))
+            }
+            XCTAssertEqual(request.url?.path, "/v1/desktop-state")
+            var snapshot = APIFixtures.desktop()
+            snapshot["imports"] = [APIFixtures.importFile(path: path, status: status,
+                                                        error: status == "failed" ? "Invalid PDF." : nil)]
+            return (200, snapshot)
+        }
+        let store = PipelineStore(config: harness.config, api: harness.client)
+        await store.refreshNow()
+        XCTAssertEqual(store.imports.first?.status, "failed")
+        let requeued = expectation(description: "File is waiting again")
+        let observation = store.$imports.filter { $0.first?.status == "pending" }.first().sink { _ in requeued.fulfill() }
+        defer { observation.cancel() }
+        store.retryIngestion(path)
+        await fulfillment(of: [requeued], timeout: 2)
     }
 
     @MainActor

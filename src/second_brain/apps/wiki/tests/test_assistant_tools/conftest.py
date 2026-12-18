@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,14 +34,10 @@ class WikiToolsHarness:
     wiki_dir: Path
     raw_dir: Path
     index: SearchIndex
-    ingested: list[Path]
 
 
-def make_wiki_tools(
-    tmp_path: Path,
-    *,
-    ingest_trigger: Callable[[Path], None] | None = None,
-) -> WikiToolsHarness:
+@pytest.fixture
+def wiki_harness(tmp_path: Path) -> WikiToolsHarness:
     """Construct an isolated WikiTools sandbox with raw and wiki directories."""
     data_dir = tmp_path / "data"
     raw_dir = data_dir / "raw"
@@ -50,20 +45,11 @@ def make_wiki_tools(
     raw_dir.mkdir(parents=True, exist_ok=True)
     wiki_dir.mkdir(parents=True, exist_ok=True)
     index = SearchIndex(data_dir / "search.db")
-    ingested: list[Path] = []
-    trigger = ingest_trigger or ingested.append
-    tools = WikiTools(wiki_dir, raw_dir, index, ingest_trigger=trigger)
+    tools = WikiTools(wiki_dir, raw_dir, index)
     return WikiToolsHarness(
         tools=tools,
         data_dir=data_dir,
         wiki_dir=wiki_dir,
         raw_dir=raw_dir,
         index=index,
-        ingested=ingested,
     )
-
-
-@pytest.fixture
-def wiki_harness(tmp_path: Path) -> WikiToolsHarness:
-    """Fixture providing a clean WikiToolsHarness."""
-    return make_wiki_tools(tmp_path)

@@ -1,198 +1,121 @@
-"""Record triage decisions and route sources to staging, review, or holding."""
+"""Classify undecided chats and route them without overwriting concurrent curation."""
 
 from __future__ import annotations
 
 import logging
 import shutil
-from collections.abc import Callable
 from pathlib import Path
+from threading import Event
 
-from second_brain.apps.ingestion.services.triage.classification import TriageDecision, triage_file
-from second_brain.apps.ingestion.services.triage.skipped import move_skips_to_holding
-from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
-from second_brain.apps.jobs.services.job_progress import (
-    finish_progress,
-    now_iso,
-    stop_requested,
-    update_progress,
+from django.db import transaction
+
+from second_brain.apps.ingestion.services.triage.classification import (
+    TriageDecision,
+    triage_content,
 )
+from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
+from second_brain.apps.library.errors import InvalidSourcePathError, SourceConflictError
+from second_brain.apps.library.services.source_files import (
+    checked_path,
+    reversible_moves,
+    source_locations,
+)
+from second_brain.django_config.vault_storage import vault_lock
 from second_brain.pipeline_config import PipelineConfig
 
 logger = logging.getLogger(__name__)
 
 
-def _source_of(rel_path: str) -> str:
-    """Return the source name from a raw path's first component (e.g. 'chatgpt')."""
-    parts = Path(rel_path).parts
-    return parts[0] if parts else ""
-
-
 def find_untriaged_sources(config: PipelineConfig, triage_store: TriageStore) -> list[str]:
-    """Return undecided raw .md paths in triage-scoped lanes.
-
-    Only lanes listed in ``config.triage.sources`` are triaged. Sources in
-    other lanes (e.g. deliberately dropped documents) get no decision and
-    pass straight through to compilation.
-
-    Parameters
-    ----------
-    config: PipelineConfig
-        Application configuration (raw directory and triage scope).
-    triage_store: TriageStore
-        Store holding existing triage decisions.
-
-    Returns
-    -------
-    list[str]
-        Sorted relative raw paths awaiting a decision.
-    """
-    raw_dir = config.raw_dir
-    if not config.triage.enabled or not raw_dir.exists():
+    """Return sorted, undecided raw Markdown paths within the configured triage lanes."""
+    if not config.triage.enabled:
         return []
-    decided = set(triage_store.get_decisions())
-    pending: list[str] = []
-    for md_file in raw_dir.rglob("*.md"):
-        relative = md_file.relative_to(raw_dir)
+    decided = triage_store.get_decisions()
+    pending = []
+    for path in config.raw_dir.rglob("*.md"):
+        relative = path.relative_to(config.raw_dir)
+        if relative.parts[0] not in config.triage.sources or path.is_symlink():
+            continue
         if any(part.startswith(".") for part in relative.parts):
-            continue  # skip the .skipped/ holding folder and other dotfiles
-        rel = str(relative)
-        if _source_of(rel) not in config.triage.sources:
-            continue  # untriaged lanes pass through without a decision
-        if rel not in decided:
-            pending.append(rel)
+            continue
+        if str(relative) not in decided and path.is_file():
+            pending.append(str(relative))
     return sorted(pending)
 
 
-def triage_pending(
-    config: PipelineConfig, on_decided: Callable[[], None] | None = None
-) -> dict[str, int]:
-    """Triage every untriaged source in a scoped lane and record decisions.
-
-    Review-tier sources are also copied into the inbox for a manual pass.
-    Skipped sources are moved into the holding folder under ``raw/``.
-    Reports progress for the current job. Already-decided files are skipped.
-    An inference failure stops the pass and leaves unfinished sources undecided.
-    Completed decisions are saved and routed even when the pass stops early.
+def triage_source(config: PipelineConfig, rel: str, stop: Event) -> TriageDecision | None:
+    """Classify one snapshot; route it only if its contents and decision are unchanged.
 
     Parameters
     ----------
     config: PipelineConfig
-        Application configuration (triage settings, paths).
-    on_decided: Callable[[], None] | None
-        Called after each chat's decision is recorded, so a reader of the
-        staged and review sets sees each chat land as it is sorted.
+        Active vault and current triage preferences.
+    rel: str
+        Raw-relative path from a scan of eligible chat lanes.
+    stop: Event
+        Shutdown signal. Discard a model result that arrives after shutdown.
 
     Returns
     -------
-    dict[str, int]
-        Counts keyed by ``"worthwhile"``, ``"review"``, ``"skip"``.
-
-    Raises
-    ------
-    InferenceUnavailableError
-        When the local model cannot serve a request.
+    TriageDecision | None
+        Committed verdict, or None if the source was skipped or changed in flight.
+        Inference failures propagate so the worker can back off.
     """
-    if not config.triage.enabled:
-        return {"worthwhile": 0, "review": 0, "skip": 0}
-
-    triage_store = TriageStore()
-    pending = find_untriaged_sources(config, triage_store)
-    counts = {"worthwhile": 0, "review": 0, "skip": 0}
-    total = len(pending)
-    started = now_iso()
-    review_paths: list[str] = []
+    store = TriageStore()
     try:
-        for idx, rel in enumerate(pending):
-            if stop_requested():
-                break
-            update_progress(
-                phase="triage",
-                current=idx,
-                total=total,
-                started_at=started,
-                current_sources=(rel,),
-                current_started_at=now_iso(),
-                queued_sources=tuple(pending[idx + 1 :]),
-            )
-            try:
-                result = triage_file(config.raw_dir / rel, config.triage)
-            except OSError as exc:
-                # A missing or unreadable source must not block the remaining files.
-                logger.warning("Skipping triage for %s: %s", rel, exc)
-                continue
-            triage_store.record(rel, result.decision.value, result.confidence, result.reason)
-            counts[result.decision.value] += 1
+        with vault_lock("raw-sources"):
+            if stop.is_set() or store.is_decided(rel):
+                return None
+            active, _ = source_locations(config.data_dir, rel)
+            snapshot = active.read_bytes()
+
+        result = triage_content(snapshot.decode("utf-8", errors="replace"), config.triage)
+
+        with vault_lock("raw-sources"), reversible_moves() as files, transaction.atomic():
+            if stop.is_set() or store.is_decided(rel):
+                return None
+            active, skipped = source_locations(config.data_dir, rel)
+            if active.read_bytes() != snapshot:
+                return None
+            store.record(rel, result.decision.value, result.confidence, result.reason)
             if result.decision == TriageDecision.SKIP:
-                move_skips_to_holding(config.raw_dir, {rel: result.decision.value})
-            if result.decision == TriageDecision.REVIEW:
-                review_paths.append(rel)
-            if on_decided is not None:
-                on_decided()
-    finally:
-        if pending:
-            finish_progress()
-        _route_review_to_inbox(config, review_paths)
-        moved = move_skips_to_holding(config.raw_dir, triage_store.get_decisions())
-        if moved:
-            logger.info("Moved %d skipped source(s) into holding folder", moved)
+                files.move(active, skipped)
+            elif result.decision == TriageDecision.REVIEW:
+                inbox_copy = checked_path(config.data_dir, "inbox", active.name)
+                inbox_copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(active, inbox_copy)
+        return result.decision
+    except FileNotFoundError:
+        return None  # Removed between discovery and publication.
+    except (OSError, InvalidSourcePathError, SourceConflictError) as exc:
+        logger.warning("Skipping triage for %s: %s", rel, exc)
+        return None
 
-    if pending:
-        logger.info(
-            "Triage: %d worthwhile, %d review, %d skip (of %d)",
-            counts["worthwhile"],
-            counts["review"],
-            counts["skip"],
-            total,
-        )
 
+def triage_pending(config: PipelineConfig) -> dict[str, int]:
+    """Classify eligible sources once for callers that run a synchronous pipeline."""
+    counts = {decision.value: 0 for decision in TriageDecision}
+    stop = Event()
+    for rel in find_untriaged_sources(config, TriageStore()):
+        decision = triage_source(config, rel, stop)
+        if decision is not None:
+            counts[decision.value] += 1
     return counts
 
 
-def _route_review_to_inbox(config: PipelineConfig, review: list[str]) -> None:
-    """Copy review-tier sources into the inbox for a manual pass."""
-    if not review:
-        return
-    config.inbox_dir.mkdir(parents=True, exist_ok=True)
-    for rel in review:
-        src = config.raw_dir / rel
-        if not src.exists():
-            continue
-        try:
-            shutil.copy2(src, config.inbox_dir / Path(rel).name)
-        except OSError as exc:
-            logger.warning("Could not copy %s to inbox: %s", rel, exc)
-
-
 def worthwhile_sources(config: PipelineConfig, sources: list[str]) -> list[str]:
-    """Filter sources to those a paid build should compile.
-
-    Review and skip decisions are excluded. When triage is enabled, a source
-    in a triaged lane with no decision yet is also excluded, so an interrupted
-    or skipped triage cannot send untriaged chats to a paid build. Sources in
-    untriaged lanes, and every undecided source when triage is disabled, pass
-    through.
-
-    Parameters
-    ----------
-    config: PipelineConfig
-        Application configuration (triage scope and whether it is on).
-    sources: list[str]
-        Candidate raw source paths.
-
-    Returns
-    -------
-    list[str]
-        The subset to compile.
-    """
+    """Exclude held decisions and, when triage is enabled, undecided chats."""
     decisions = TriageStore().get_decisions()
-    held = {TriageDecision.REVIEW.value, TriageDecision.SKIP.value}
-    triaged_lanes = set(config.triage.sources)
-    kept: list[str] = []
+    kept = []
     for rel in sources:
         decision = decisions.get(rel)
-        if decision in held:
+        if decision in {TriageDecision.REVIEW, TriageDecision.SKIP}:
             continue
-        if config.triage.enabled and decision is None and _source_of(rel) in triaged_lanes:
+        if (
+            config.triage.enabled
+            and decision is None
+            and Path(rel).parts[0] in config.triage.sources
+        ):
             continue
         kept.append(rel)
     return kept

@@ -1,7 +1,6 @@
 """Triage classification validates model output without hiding inference failures."""
 
 import json
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -12,7 +11,6 @@ from second_brain.apps.ingestion.services.triage.classification import (
     TriageDecision,
     heuristic_skip,
     triage_content,
-    triage_file,
 )
 from second_brain.pipeline_config import TriageConfig
 
@@ -80,12 +78,8 @@ def test_inference_failure_propagates_without_retry(config: TriageConfig, genera
     generate.assert_called_once()
 
 
-def test_triage_file_heuristic_skip_avoids_model(
-    config: TriageConfig, tmp_path: Path, generate: Mock
-) -> None:
-    path = tmp_path / "thin.md"
-    path.write_text("too short")
-    result = triage_file(path, config)
+def test_heuristic_skip_avoids_model(config: TriageConfig, generate: Mock) -> None:
+    result = triage_content("too short", config)
     assert result.decision == TriageDecision.SKIP
     assert result.reason == "below 10-word heuristic floor"
     generate.assert_not_called()
@@ -93,7 +87,7 @@ def test_triage_file_heuristic_skip_avoids_model(
 
 def test_prompt_includes_selected_profile_and_bounded_document(generate: Mock) -> None:
     content = "a" * 8000 + "excluded ending"
-    triage_content(content, TriageConfig(profile="technical"))
+    triage_content(content, TriageConfig(profile="technical", min_word_count=0))
     (prompt,), options = generate.call_args
     assert "STEM researcher" in prompt
     assert prompt.endswith("\n\nDocument:\n" + "a" * 8000)
@@ -120,7 +114,7 @@ def test_prompt_includes_selected_profile_and_bounded_document(generate: Mock) -
 )
 def test_invalid_output_is_retried_then_sent_to_review(generate: Mock, response: str) -> None:
     generate.return_value = response
-    result = triage_content("content " * 50, TriageConfig())
+    result = triage_content("content " * 300, TriageConfig())
     assert generate.call_count == 2
     assert result.decision == TriageDecision.REVIEW
     assert result.confidence == 0.0
@@ -129,13 +123,13 @@ def test_invalid_output_is_retried_then_sent_to_review(generate: Mock, response:
 
 def test_valid_retry_is_used(generate: Mock) -> None:
     generate.side_effect = ["invalid", _reply("worthwhile", 0.9)]
-    result = triage_content("content " * 50, TriageConfig())
+    result = triage_content("content " * 300, TriageConfig())
     assert result.decision == TriageDecision.WORTHWHILE
     assert generate.call_count == 2
 
 
 def test_missing_confidence_cannot_approve_a_source(generate: Mock) -> None:
     generate.return_value = '{"decision": "worthwhile"}'
-    result = triage_content("content " * 50, TriageConfig())
+    result = triage_content("content " * 300, TriageConfig())
     assert result.decision == TriageDecision.REVIEW
     assert result.confidence == 0.0

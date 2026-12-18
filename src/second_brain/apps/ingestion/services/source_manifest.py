@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, QuerySet
 from django.utils import timezone
 
 from second_brain.apps.ingestion.models import PageCache
 from second_brain.apps.ingestion.services.triage.skipped import SKIPPED_DIRNAME
 from second_brain.apps.library.models import Source
+from second_brain.django_config.paths import get_vault_paths
 from second_brain.file_hashing import hash_file
 
-logger = logging.getLogger(__name__)
+
+def managed_imports() -> QuerySet[Source]:
+    """Only drops are queue entries. Legacy external paths are provenance, not work."""
+    return Source.objects.filter(file_path__startswith=f"{get_vault_paths().drops_dir}/")
 
 
 def raw_output_exists(raw_dir: Path, raw_output: str | None) -> bool:
@@ -45,7 +48,7 @@ class ManifestEntry:
     file_path: str
     sha256: str
     source_type: str
-    status: str  # pending | processing | complete | failed
+    status: str  # pending | processing | complete | duplicate | failed | removed
     parse_lane: str | None
     raw_output_path: str | None
     ingested_at: str
@@ -71,202 +74,6 @@ class Manifest:
     No database path is accepted: the launcher's settings select the one vault.
     Multi-row transitions use short transactions; parsing runs outside them.
     """
-
-    def needs_processing(self, file_path: Path, raw_dir: Path | None = None) -> bool:
-        """Check whether a file is new, changed, or missing its parsed output.
-
-        An unchanged failure waits for an explicit retry rather than repeating
-        the same attempt on every scan.
-
-        Parameters
-        ----------
-        file_path: Path
-            File to check.
-        raw_dir: Path | None
-            Raw output root. When provided, a previously-completed file
-            whose raw output no longer exists on disk is treated as needing
-            re-processing, so deleting raw outputs (e.g. pruning in Finder)
-            self-heals on the next re-upload.
-
-        Returns
-        -------
-        bool
-            ``True`` if the file should be (re-)processed.
-        """
-        current_hash = hash_file(file_path)
-        row = Source.objects.filter(pk=str(file_path)).first()
-        if row is None:
-            return not self._content_already_complete(current_hash, raw_dir)
-        if row.sha256 != current_hash:
-            return True
-        if row.status == "failed":
-            return False
-        if row.status == "pending":
-            return not self._content_already_complete(current_hash, raw_dir)
-        if row.status not in ("complete", "duplicate"):
-            return True
-        return raw_dir is not None and not raw_output_exists(raw_dir, row.raw_output)
-
-    def _content_already_complete(self, sha256: str, raw_dir: Path | None = None) -> bool:
-        """Return ``True`` if a completed entry with this content hash still
-        has its raw output on disk.
-
-        Parameters
-        ----------
-        sha256: str
-            Content hash to look for.
-        raw_dir: Path | None
-            Raw output root for existence checks. When None, any completed
-            row counts (existence is not verified).
-
-        Returns
-        -------
-        bool
-            Whether identical, still-present content has already been ingested.
-        """
-        outputs = Source.objects.filter(sha256=sha256, status="complete").values_list(
-            "raw_output", flat=True
-        )
-        if raw_dir is None:
-            return outputs.exists()
-        return any(raw_output_exists(raw_dir, output) for output in outputs)
-
-    def mark_processing(self, file_path: Path, source_type: str) -> None:
-        """Record that a file is being processed (upsert on file_path).
-
-        Uses INSERT ... ON CONFLICT to atomically handle both first-time
-        ingestion and re-processing of changed or failed files.
-
-        Parameters
-        ----------
-        file_path: Path
-            File being processed.
-        source_type: str
-            Label for the source (e.g., `"goodnotes"`).
-
-        Returns
-        -------
-        None
-        """
-        sha = hash_file(file_path)
-        now = timezone.now()
-        Source.objects.update_or_create(
-            pk=str(file_path),
-            defaults={
-                "sha256": sha,
-                "source_type": source_type,
-                "status": "processing",
-                "error": None,
-                "updated_at": now,
-            },
-            create_defaults={
-                "sha256": sha,
-                "source_type": source_type,
-                "status": "processing",
-                "ingested_at": now,
-                "updated_at": now,
-            },
-        )
-
-    def mark_complete(
-        self,
-        file_path: Path,
-        parse_lane: str | None = None,
-        raw_output: str | None = None,
-        content_hash: str | None = None,
-    ) -> None:
-        """Mark a file as successfully ingested and record its output.
-
-        Parameters
-        ----------
-        file_path: Path
-            File that was ingested.
-        parse_lane: str | None
-            Parser lane used (e.g., `"docling"`).
-        raw_output: str | None
-            Path to the raw markdown output file.
-        content_hash: str | None
-            SHA-256 of the assembled Markdown, recorded separately from the original
-            file hash to identify unchanged parsed content.
-
-        Returns
-        -------
-        None
-        """
-        values = {
-            "status": "complete",
-            "parse_lane": parse_lane,
-            "raw_output": raw_output,
-            "updated_at": timezone.now(),
-        }
-        if content_hash is not None:
-            values["content_hash"] = content_hash
-        Source.objects.filter(pk=str(file_path)).update(**values)
-
-    def mark_duplicate(self, file_path: Path, source_type: str) -> None:
-        """Record a file whose content was already ingested under another path.
-
-        Existing terminal records are preserved. A pending managed copy can
-        become a duplicate while retaining its original-file association.
-
-        Parameters
-        ----------
-        file_path: Path
-            The duplicate file.
-        source_type: str
-            Label for the source lane it arrived through.
-
-        Returns
-        -------
-        None
-        """
-        sha = hash_file(file_path)
-        now = timezone.now()
-        with transaction.atomic():
-            existing = Source.objects.filter(pk=str(file_path)).first()
-            if existing is not None and existing.status != "pending":
-                return
-            output = (
-                Source.objects.filter(sha256=sha, status="complete")
-                .values_list("raw_output", flat=True)
-                .first()
-            )
-            Source.objects.update_or_create(
-                pk=str(file_path),
-                defaults={
-                    "status": "duplicate",
-                    "raw_output": output,
-                    "updated_at": now,
-                },
-                create_defaults={
-                    "sha256": sha,
-                    "source_type": source_type,
-                    "status": "duplicate",
-                    "raw_output": output,
-                    "updated_at": now,
-                    "ingested_at": now,
-                },
-            )
-
-    def mark_failed(self, file_path: Path, error: str | None = None) -> None:
-        """Record a failure that waits for a retry or changed file content.
-
-        Parameters
-        ----------
-        file_path: Path
-            File that failed processing.
-        error: str | None
-            One-sentence reason shown to the user, or None if unknown.
-
-        Returns
-        -------
-        None
-        """
-        Source.objects.filter(pk=str(file_path)).update(
-            status="failed", error=error, updated_at=timezone.now()
-        )
-        if error:
-            logger.error("Ingestion failed for %s: %s", file_path, error)
 
     def get_ingest_failures(self) -> dict[str, str]:
         """Return each failed file that has a recorded reason.
@@ -314,49 +121,58 @@ class Manifest:
         row = Source.objects.filter(origin_path=str(origin_path)).first()
         return _row_to_entry(row) if row is not None else None
 
-    def record_pending_copy(self, file_path: Path, origin_path: Path, source_type: str) -> None:
-        """Record a copied source before it enters parsing.
-
-        The original's captured hash remains independent of later edits to the
-        managed copy, so repairing that copy does not trigger a stale recopy.
+    def record_pending(
+        self,
+        file_path: Path,
+        source_type: str,
+        *,
+        origin_path: Path | None = None,
+        sha256: str | None = None,
+    ) -> Source:
+        """Queue a version in drops/, retaining any existing parsed-output association.
 
         Parameters
         ----------
         file_path: Path
-            The managed input under drops/.
-        origin_path: Path
-            Original file from which this version was copied.
+            Vault-owned input. Caller holds the imports lock.
         source_type: str
-            Source folder's name and parsing settings.
+            Lane used to parse the input.
+        origin_path: Path | None
+            Set only when copying from an original. Edits to the dropped copy
+            must not replace the hash used to detect changes to the original.
+        sha256: str | None
+            Hash of the dropped bytes, if already computed during discovery.
 
         Returns
         -------
-        None
+        Source
+            The pending row for this version.
         """
-        sha = hash_file(file_path)
         now = timezone.now()
+        values = {
+            "sha256": sha256 or hash_file(file_path),
+            "source_type": source_type,
+            "status": "pending",
+            "error": None,
+            "updated_at": now,
+        }
+        created = {"ingested_at": now}
         with transaction.atomic():
-            previous = self.get_entry(file_path) or self.get_entry(origin_path)
-            Source.objects.filter(pk=str(origin_path)).exclude(pk=str(file_path)).delete()
-            values = {
-                "sha256": sha,
-                "source_type": source_type,
-                "status": "pending",
-                "error": None,
-                "updated_at": now,
-                "origin_path": str(origin_path),
-                "origin_sha256": sha,
-            }
-            created = {
-                **values,
-                "ingested_at": now,
-                "parse_lane": previous.parse_lane if previous else None,
-                "raw_output": previous.raw_output_path if previous else None,
-                "content_hash": previous.content_hash if previous else None,
-            }
-            Source.objects.update_or_create(
-                pk=str(file_path), defaults=values, create_defaults=created
+            if origin_path is not None:
+                values.update(origin_path=str(origin_path), origin_sha256=values["sha256"])
+                # Older vaults keyed the row by original path instead of drop path.
+                legacy = Source.objects.filter(pk=str(origin_path)).first()
+                if legacy is not None:
+                    created.update(
+                        parse_lane=legacy.parse_lane,
+                        raw_output=legacy.raw_output,
+                        content_hash=legacy.content_hash,
+                    )
+                    legacy.delete()
+            row, _ = Source.objects.update_or_create(
+                pk=str(file_path), defaults=values, create_defaults={**values, **created}
             )
+        return row
 
     def source_stems(self, source_type: str) -> set[str]:
         """Return source names reserved by manifest records.

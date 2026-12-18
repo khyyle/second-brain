@@ -11,6 +11,8 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from second_brain.apps.ingestion.worker import RESPAWN_ENV
+
 logger = logging.getLogger(__name__)
 INFERENCE_RESTART_SECONDS = 30
 MONITOR_INTERVAL_SECONDS = 2
@@ -35,20 +37,21 @@ def supervised_processes() -> Iterator[None]:
     restart_after: dict[str, float] = {}
     thread = None
     commands = {
-        "ingest": ("second_brain.apps.jobs.worker", "ingest"),
+        "ingest": ("second_brain.apps.ingestion.worker",),
         "build": ("second_brain.apps.jobs.worker", "build"),
         "generation": ("second_brain.apps.inference.worker", "generation"),
         "embedding": ("second_brain.apps.inference.worker", "embedding"),
     }
 
-    def start(name: str) -> subprocess.Popen[bytes]:
+    def start(name: str, *, restart: bool = False) -> subprocess.Popen[bytes]:
         if name in ("generation", "embedding"):
             # Failed downloads and model loads must not cause a rapid restart loop.
             restart_after[name] = time.monotonic() + INFERENCE_RESTART_SECONDS
-        return subprocess.Popen(
-            [sys.executable, "-m", *commands[name]],
-            env={**os.environ, "SECOND_BRAIN_WORKER_PARENT_PID": str(os.getpid())},
-        )
+        env = {**os.environ, "SECOND_BRAIN_WORKER_PARENT_PID": str(os.getpid())}
+        env.pop(RESPAWN_ENV, None)
+        if name == "ingest" and restart:
+            env[RESPAWN_ENV] = "1"
+        return subprocess.Popen([sys.executable, "-m", *commands[name]], env=env)
 
     def supervise() -> None:
         while not stop.wait(MONITOR_INTERVAL_SECONDS):
@@ -57,7 +60,7 @@ def supervised_processes() -> Iterator[None]:
                     continue
                 logger.warning("Restarting %s worker after exit %s", name, process.returncode)
                 try:
-                    processes[name] = start(name)
+                    processes[name] = start(name, restart=True)
                 except OSError:
                     # Keep the exited process so a later pass can retry it.
                     logger.exception("Unable to restart %s worker", name)

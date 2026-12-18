@@ -1,28 +1,30 @@
-"""Protect user source changes while workers own affected inputs."""
+"""Protect raw sources targeted by a parse or captured in a build/preview."""
 
+from pathlib import Path
+
+from second_brain.apps.ingestion.services.source_manifest import managed_imports
 from second_brain.apps.jobs.models import Job
 from second_brain.apps.library.errors import SourceConflictError
 
 
 def require_sources_idle(raw_paths: list[str]) -> None:
-    """Reject edits during ingestion or while a queued/running build holds these sources.
-
-    Parameters
-    ----------
-    raw_paths: list[str]
-        Raw-relative paths to check against active job inputs.
-
-    Returns
-    -------
-    None
-    """
-    active = Job.objects.filter(status__in=["queued", "running"])
-    if active.filter(lane="ingest").exists():
-        raise SourceConflictError("Wait for ingestion to finish before changing source records.")
+    """Check under the raw-sources lock, shared with publication and build capture."""
     selected = set(raw_paths)
+    processing = managed_imports().filter(status="processing")
+    for path, source_type in processing.values_list("file_path", "source_type"):
+        file = Path(path)
+        # An export may replace any conversation; its output names aren't known until parsed.
+        if file.suffix.lower() == ".json":
+            affected = any(rel.startswith("chatgpt/") for rel in selected)
+        else:
+            affected = f"{source_type}/{file.stem}.md" in selected
+        if affected:
+            raise SourceConflictError("This source is being parsed. Try again when it finishes.")
+
+    active = Job.objects.filter(kind__in=["build", "preview"], status__in=["queued", "running"])
     if any(
-        selected.intersection(payload.get("sources", []))
-        for payload in active.filter(lane="build").values_list("payload", flat=True)
+        selected.intersection(p.get("sources", []))
+        for p in active.values_list("payload", flat=True)
     ):
         raise SourceConflictError(
             "These sources belong to an active job. Finish or cancel it first."

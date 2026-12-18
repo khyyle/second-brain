@@ -43,6 +43,16 @@ final class BackendClientTests: XCTestCase {
         }
     }
 
+    func testImportReceiptConfirmsFilesWithoutAJob() async throws {
+        let harness = try APITestHarness { _ in
+            (202, ["files": [APIFixtures.importFile()]])
+        }
+        let submission: ImportSubmission = try await harness.client.request("/imports", method: "POST",
+            body: ["paths": ["/original/a.md"], "source_type": "auto"])
+        XCTAssertEqual(submission.files.map(\.file_path), ["/vault/drops/documents/a.md"])
+        XCTAssertEqual(submission.files.map(\.queueItem.state), [.waiting])
+    }
+
     func testNoContentDeleteDoesNotNeedAJSONBody() async throws {
         let harness = try APITestHarness { request in
             XCTAssertEqual(request.httpMethod, "DELETE")

@@ -1,0 +1,84 @@
+"""Only queued and running attempts need private copies of their inputs."""
+
+import shutil
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from django.db import transaction
+
+from second_brain.apps.compilation.services.build_requests import request_build
+from second_brain.apps.jobs.models import Job
+from second_brain.apps.jobs.services import job_queue
+from second_brain.apps.jobs.worker import run_attempt
+from second_brain.pipeline_config import PipelineConfig
+
+
+def test_cancel_preserves_inputs_until_the_attempt_is_terminal(config: PipelineConfig) -> None:
+    (config.raw_dir / "a.md").write_text("source")
+    job = request_build(dry_run=True)
+    copy = config.data_dir / ".backend/jobs" / str(job.pk) / "raw/a.md"
+    with transaction.atomic():
+        job_queue.cancel(job.pk)
+        transaction.set_rollback(True)
+    assert copy.read_text() == "source"
+
+    running = job_queue.claim_next_job()
+    assert running is not None
+    job_queue.cancel(running.pk)
+    assert copy.read_text() == "source"
+    run_attempt(running)
+    job.refresh_from_db()
+    assert job.status == Job.Status.CANCELLED
+    assert not copy.exists()
+
+
+@pytest.mark.usefixtures("connected_model")
+def test_worker_recovery_reclaims_only_abandoned_inputs(config: PipelineConfig) -> None:
+    (config.raw_dir / "a.md").write_text("source")
+    jobs = config.data_dir / ".backend/jobs"
+    abandoned = request_build(dry_run=True)
+    assert job_queue.claim_next_job() == abandoned
+    expired = request_build()
+    preview = request_build(preview=True)
+    orphan = jobs / str(uuid4()) / "raw"
+    orphan.mkdir(parents=True)
+    (orphan / "partial.md").write_text("killed before enqueue")
+    unrelated = jobs / str(abandoned.pk) / "keep.txt"
+    unrelated.write_text("unrelated")
+    (jobs / "other").mkdir()
+    (jobs / str(uuid4())).symlink_to(config.data_dir, target_is_directory=True)
+
+    assert job_queue.interrupt_queued_builds() == 1
+    assert job_queue.recover_jobs() == 1
+    abandoned.refresh_from_db()
+    assert abandoned.status == Job.Status.INTERRUPTED
+    assert not (jobs / str(abandoned.pk) / "raw").exists()
+    assert not (jobs / str(expired.pk)).exists()
+    assert not orphan.exists()
+    assert unrelated.read_text() == "unrelated"
+    assert (jobs / "other").is_dir()
+    assert (config.raw_dir / "a.md").read_text() == "source"
+    assert (jobs / str(preview.pk) / "raw/a.md").read_text() == "source"
+    run_attempt(job_queue.claim_next_job())
+    preview.refresh_from_db()
+    assert preview.status == Job.Status.SUCCEEDED, preview.error
+    assert not (jobs / str(preview.pk)).exists()
+
+
+def test_cleanup_failure_keeps_outcome_and_retries_on_recovery(
+    config: PipelineConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = request_build(dry_run=True)
+    snapshot = config.data_dir / ".backend/jobs" / str(job.pk)
+
+    def busy(path: Path) -> None:
+        raise PermissionError("snapshot busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", busy)
+        run_attempt(job_queue.claim_next_job())
+    job.refresh_from_db()
+    assert job.status == Job.Status.SUCCEEDED and snapshot.exists()
+    assert job_queue.recover_jobs() == 0
+    assert not snapshot.exists()

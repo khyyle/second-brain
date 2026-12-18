@@ -46,19 +46,17 @@ def api(context: click.Context, method: str, path: str, body: str | None) -> Non
 @click.option(
     "--chatgpt", type=click.Path(path_type=Path), help="ChatGPT conversations.json to import."
 )
-@click.option("--drops-only", is_flag=True, help="Scan drops without scanning watched folders.")
 @json_output
 @click.pass_context
 def ingest(
     context: click.Context,
     path: tuple[Path, ...],
     chatgpt: Path | None,
-    drops_only: bool,
     as_json: bool,
 ) -> None:
-    """Queue imports or scan configured inputs; return the job immediately."""
-    if sum((bool(path), chatgpt is not None, drops_only)) > 1:
-        raise click.UsageError("Choose --path, --chatgpt, or --drops-only.")
+    """List imported files and their states, or add files with --path or --chatgpt."""
+    if path and chatgpt is not None:
+        raise click.UsageError("Choose --path or --chatgpt, not both.")
     if path or chatgpt:
         selected = [chatgpt] if chatgpt else path
         result = request(
@@ -70,9 +68,15 @@ def ingest(
                 "source_type": "chatgpt" if chatgpt else "documents",
             },
         )
+        files = result["files"]
     else:
-        result = request(context, "POST", "/ingestion/runs", {"drops_only": drops_only})
-    print_submission(result, as_json)
+        files = result = request(context, "GET", "/imports")
+    lines = [
+        f"{file['status']:10} {file['file_path']}"
+        + (f" — {file['error']}" if file["error"] else "")
+        for file in files
+    ]
+    print_result(result, as_json, "\n".join(lines) or "No imported files.")
 
 
 @main.command("compile")

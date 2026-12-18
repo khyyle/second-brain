@@ -19,7 +19,7 @@ Two kinds of sources can be ingested:
 
 **Ingest** turns raw source files into Markdown, staging them for compilation into the actual wiki. Files that fail to parse stay behind, marked "Failed" along with the reason, so you can retry or remove them. Ingestion runs locally and is free.
 
-Imported ChatGPT conversations get one more pass. Chat history is noisy, so a small local model sorts each conversation into kept, review, or skip before anything reaches the build (see [architecture](architecture.md)). Conversations the model was unsure about wait in "Needs review" at the top of the Ingest tab for your call, and a count on the tab shows how many are waiting.
+Imported ChatGPT conversations get one more pass. Chat history is noisy, so a small local model sorts each conversation into kept, review, or skip before anything reaches the build (see [architecture](architecture.md)). The number on the Ingest tab counts files waiting for or undergoing parsing and chats waiting for or undergoing triage. It disappears when the queue is empty. Chats that need your decision stay under “Needs review” and don't count toward that number.
 
 Review chats before building and skip redundant material so you don't pay to compile overlapping conversations.
 
@@ -55,4 +55,4 @@ Files that fail stay visible in Ingest with a reason and Retry. The same failed 
 
 Leave the app running to keep watching folders; closing its window is fine.
 
-Automatic runs only ingest and stage sources. Press Build wiki when you are ready to compile them.
+Press **Build wiki** to compile what is staged at that moment. You do not have to wait for ingestion to finish. Files that finish parsing or triage after you press Build stay staged for the next build; they do not change the current build's inputs.

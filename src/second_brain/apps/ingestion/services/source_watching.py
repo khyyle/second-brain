@@ -1,96 +1,117 @@
-"""Detect stable source changes and queue ingestion."""
+"""Discover stable versions of watched originals and files placed directly in drops/."""
 
-from second_brain.apps.ingestion.services.source_staging import SUPPORTED_EXTENSIONS
-from second_brain.apps.ingestion.services.triage.pipeline import find_untriaged_sources
-from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
-from second_brain.apps.jobs.services.automatic_jobs import (
-    ModelReadyTrigger,
-    schedule_for_file_change,
+import logging
+from pathlib import Path
+from stat import S_ISREG
+
+from second_brain.apps.ingestion.services.source_manifest import Manifest, raw_output_exists
+from second_brain.apps.ingestion.services.source_staging import (
+    SUPPORTED_EXTENSIONS,
+    remove_drop_copy,
+    source_name,
+    stage_source_copy,
 )
+from second_brain.django_config.errors import ServiceError
+from second_brain.django_config.vault_storage import vault_lock
+from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
-FileVersions = tuple[tuple[str, int, int], ...]
+logger = logging.getLogger(__name__)
+FileVersion = tuple[int, int, int]  # inode, mtime (ns), byte length
+FileVersions = dict[tuple[str, Path], FileVersion]
 
 
-def source_fingerprint(config: PipelineConfig) -> tuple[FileVersions, FileVersions]:
-    """Read supported source paths, modification times, and sizes.
+def _version(path: Path) -> FileVersion | None:
+    try:
+        stat = path.lstat()
+    except FileNotFoundError:
+        return None
+    if S_ISREG(stat.st_mode):
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+    return None
 
-    Parameters
-    ----------
-    config: PipelineConfig
-        Drops directory, watched folders, and file-type filters.
 
-    Returns
-    -------
-    tuple[FileVersions, FileVersions]
-        Sorted versions of watched originals and disposable drops, respectively.
-        Hidden paths, symlinks, and unsupported files are excluded.
-    """
+def source_fingerprint(config: PipelineConfig) -> FileVersions:
+    """Read only the versions eligible for their watched folder or drop lane."""
     roots = [(config.drops_dir, None)] + [
-        (source.path, set(source.file_types))
-        for source in config.sources.values()
-        if source.enabled
+        (source.path, name)
+        for name, source in config.sources.items()
+        if source.enabled and not source.path.is_relative_to(config.drops_dir)
     ]
-    originals = []
-    drops = []
-    for root, types in roots:
-        entries = drops if root == config.drops_dir else originals
-        if not root.is_dir() or root.is_symlink():
+    versions = {}
+    for root, watched_name in roots:
+        if not root.is_dir() or root.resolve() != root:
             continue
-        for path in root.rglob("*"):
-            relative = path.relative_to(root)
-            if any(part.startswith(".") for part in relative.parts) or path.is_symlink():
+        for path in sorted(root.rglob("*")):
+            if path.suffix.lower() not in SUPPORTED_EXTENSIONS or any(
+                part.startswith(".") for part in path.relative_to(root).parts
+            ):
                 continue
-            if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+            name = watched_name or source_name(path, config)
+            source = config.sources.get(name)
+            if source is not None and (
+                path.suffix.lower()[1:] not in source.file_types
+                or (not source.enabled and source.path.is_relative_to(config.drops_dir))
+            ):
                 continue
-            if types is not None and path.suffix.lower().lstrip(".") not in types:
-                continue
-            try:
-                stat = path.stat()
-                if path.is_file():
-                    entries.append((str(path), stat.st_mtime_ns, stat.st_size))
-            except FileNotFoundError:
-                continue
-    return tuple(sorted(originals)), tuple(sorted(drops))
+            version = _version(path)
+            if version is not None:
+                versions[name, path] = version
+    return versions
+
+
+def _discover_drop(
+    path: Path, name: str, version: FileVersion, config: PipelineConfig, manifest: Manifest
+) -> None:
+    entry = manifest.get_entry(path)
+    digest = hash_file(path)
+    # Finder and other external writers do not take the imports lock. Don't consume
+    # or queue a replacement based on the hash of the file it just replaced.
+    if _version(path) != version:
+        return
+    if entry is not None:
+        if entry.status == "removed":
+            return
+        if entry.sha256 == digest:
+            if entry.status not in ("complete", "duplicate"):
+                return  # In particular, unchanged failures wait for an explicit retry.
+            if raw_output_exists(config.raw_dir, entry.raw_output_path):
+                remove_drop_copy(path, config)
+                return
+    manifest.record_pending(path, name, sha256=digest)
 
 
 class SourceWatcher:
-    """Track observed and queued source versions across scans in one thread."""
+    """A file becomes eligible after two consecutive observations of the same version."""
 
     def __init__(self) -> None:
-        self._previous: tuple[str, FileVersions, FileVersions] | None = None
-        self._scheduled: tuple[str, FileVersions, FileVersions] | None = None
-        self._generation = ModelReadyTrigger("generation")
+        self._previous: FileVersions = {}
+        self._staged: FileVersions = {}
 
     def scan(self, config: PipelineConfig) -> None:
-        """Queue stable input changes and resume undecided chats when generation recovers.
-
-        Parameters
-        ----------
-        config: PipelineConfig
-            Current source locations and preferences. Preference changes also
-            count as a new version to ingest.
-
-        Returns
-        -------
-        None
-            Records the observed version. A version waiting on an active ingest
-            job remains eligible on a later scan.
-        """
-        preferences = config.model_dump_json(exclude={"raw_input_dir"})
-        originals, drops = source_fingerprint(config)
-        fingerprint = (preferences, originals, drops)
-        if fingerprint == self._previous and fingerprint != self._scheduled:
-            outcome = "covered"
-            if originals or drops:
-                outcome = schedule_for_file_change(
-                    "ingest", observed_inputs=(preferences, originals), drop_versions=drops
-                )
-            if outcome != "busy":
-                self._scheduled = fingerprint
-        self._previous = fingerprint
-        if config.triage.enabled:
-            # Triage recovery covers parsed chats, not these observed input files.
-            self._generation.schedule_pending(
-                lambda: bool(find_untriaged_sources(config, TriageStore()))
-            )
+        """Stage stable files individually, without waiting for unrelated writers."""
+        current = source_fingerprint(config)
+        staged = {}
+        manifest = Manifest()
+        for key, version in current.items():
+            if self._previous.get(key) != version:
+                continue
+            name, path = key
+            if self._staged.get(key) != version:
+                try:
+                    with vault_lock("imports"):
+                        # A removal or another copy can finish while we wait for the lock.
+                        if path.resolve() != path or _version(path) != version:
+                            continue
+                        if path.is_relative_to(config.drops_dir):
+                            _discover_drop(path, name, version, config, manifest)
+                        else:
+                            stage_source_copy(path, name, config, manifest)
+                except FileNotFoundError:
+                    continue
+                except (OSError, ServiceError) as exc:
+                    logger.warning("Could not stage %s: %s", path, exc)
+                    continue
+            staged[key] = version
+        self._staged = staged
+        self._previous = current
