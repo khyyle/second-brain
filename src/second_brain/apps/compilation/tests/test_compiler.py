@@ -20,6 +20,7 @@ from second_brain.apps.compilation.tests.fakes import (
     tool_call,
     tool_use,
 )
+from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
 from second_brain.apps.jobs.outcomes import CRASH_REASON, StageOutcome
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.wiki.services.git_history import commit_all
@@ -482,6 +483,7 @@ def test_full_build_purges_skipped_holding(
 ) -> None:
     """A build that compiles every staged source clears the holding folder."""
     config = _build_config(tmp_path)
+    TriageStore().record("chatgpt/junk.md", "skip", 1.0)
     skipped = config.raw_dir / ".skipped" / "chatgpt"
     skipped.mkdir(parents=True, exist_ok=True)
     (skipped / "junk.md").write_text("y", encoding="utf-8")

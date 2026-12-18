@@ -19,10 +19,13 @@ from django.utils import timezone
 from second_brain.apps.ingestion.services.file_imports import drop_path
 from second_brain.apps.ingestion.services.source_manifest import Manifest, managed_imports
 from second_brain.apps.ingestion.services.source_staging import source_name
+from second_brain.apps.ingestion.services.triage.skipped import unconfirmed_skips
 from second_brain.apps.jobs.outcomes import CRASH_REASON
+from second_brain.apps.library.errors import LibraryError
 from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.apps.library.services.source_files import (
     checked_path,
+    reversible_moves,
     source_locations,
 )
 from second_brain.django_config.vault_storage import vault_lock
@@ -110,7 +113,7 @@ def _scratch(vault: Path) -> Path:
 
 
 def recover_files(vault: Path, *, respawn: bool) -> None:
-    """Release abandoned claims under the exclusive worker lock and discard private output.
+    """Recover interrupted parses and triage moves under the exclusive worker lock.
 
     A supervisor respawn is evidence that the previous parser died with the app still
     running. Fail its input rather than immediately feeding it to the parser again.
@@ -121,6 +124,14 @@ def recover_files(vault: Path, *, respawn: bool) -> None:
             error="The parser stopped unexpectedly while reading this file." if respawn else None,
             updated_at=timezone.now(),
         )
+    with vault_lock("raw-sources"):
+        for rel in unconfirmed_skips(vault / "raw"):
+            try:
+                active, skipped = source_locations(vault, rel)
+                with reversible_moves() as files:
+                    files.move(skipped, active)
+            except (OSError, LibraryError) as exc:
+                logger.warning("Could not restore interrupted skip for %s: %s", rel, exc)
     for stage in _scratch(vault).glob("attempt-*"):
         if not stage.is_symlink() and stage.is_dir():
             shutil.rmtree(stage)

@@ -12,13 +12,14 @@ from second_brain.apps.jobs.worker import run_attempt
 
 
 @pytest.fixture
-def curation(config, connected_model):
+def curation(config, connected_model, triage_store):
     source = config.raw_dir / "documents" / "notes.md"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("An eligible source")
     skipped = config.raw_dir / ".skipped" / "chatgpt" / "discarded.md"
     skipped.parent.mkdir(parents=True)
     skipped.write_text("Skipped conversation")
+    triage_store.record("chatgpt/discarded.md", "skip", 1.0)
     plan = config.data_dir / ".clusters.json"
     plan.write_text(json.dumps({"groups": []}))
     return source, skipped, plan
