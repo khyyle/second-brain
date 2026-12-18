@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from second_brain.apps.compilation.models import CompiledSource, DeferredSource
 from second_brain.apps.ingestion.models import PageCache
+from second_brain.apps.ingestion.services.parsing.text_handler import process_text_file
 from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.pipeline_config import PipelineConfig
 
@@ -99,6 +100,10 @@ def test_delete_trashes_only_vault_copy_and_clears_related_records(
 ) -> None:
     rel = "chatgpt/chat.md"
     raw = raw_file(rel, skipped=skipped)
+    sidecar = raw_file(
+        "chatgpt/chat.json",
+        text='{"source":"chatgpt/123","parse_lane":"passthrough","pages":0,"blocks":[],"diagrams":[]}',
+    )
     original = tmp_path / "original.md"
     original.write_text("keep original", encoding="utf-8")
     source_record(rel, file_path=str(original), origin_path=str(original))
@@ -112,9 +117,10 @@ def test_delete_trashes_only_vault_copy_and_clears_related_records(
 
     assert response.status_code == 204
     assert response.content == b""
-    assert not raw.exists()
+    assert not raw.exists() and not sidecar.exists()
     assert original.read_text() == "keep original"
-    assert len(list((config.data_dir / ".trash").glob(f"*/{rel}"))) == 1
+    (trashed,) = (config.data_dir / ".trash").glob(f"*/{rel}")
+    assert trashed.with_suffix(".json").is_file()
     assert not Source.objects.filter(raw_output=rel).exists()
     assert not TriageDecision.objects.exists()
     assert not CompiledSource.objects.exists()
@@ -122,6 +128,23 @@ def test_delete_trashes_only_vault_copy_and_clears_related_records(
     assert Source.objects.filter(raw_output="documents/other.md").exists()
     assert PageCache.objects.count() == 1
     assert api_client.delete(f"/v1/sources?raw_path={rel}").status_code == 204
+
+
+def test_delete_leaves_unrelated_json_alone(api_client: Client, raw_file) -> None:
+    raw = raw_file("documents/notes.md")
+    unrelated = raw.with_suffix(".json")
+    unrelated.write_text('{"notes": "user data"}')
+    assert api_client.delete("/v1/sources?raw_path=documents/notes.md").status_code == 204
+    assert unrelated.read_text() == '{"notes": "user data"}'
+
+
+def test_delete_rejects_a_linked_sidecar(api_client: Client, raw_file, tmp_path: Path) -> None:
+    raw = raw_file("documents/notes.md")
+    outside = tmp_path / "notes.json"
+    outside.write_text("unrelated")
+    raw.with_suffix(".json").symlink_to(outside)
+    assert api_client.delete("/v1/sources?raw_path=documents/notes.md").status_code == 400
+    assert raw.exists() and outside.read_text() == "unrelated"
 
 
 def test_delete_rolls_back_records_and_file_on_database_failure(
@@ -148,11 +171,17 @@ def test_delete_rolls_back_records_and_file_on_database_failure(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_failed_commit_restores_the_raw_file(
-    api_client: Client, raw_file, source_record, monkeypatch: pytest.MonkeyPatch
+def test_failed_commit_restores_both_parser_outputs(
+    api_client: Client,
+    config: PipelineConfig,
+    source_record,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rel = "documents/chat.md"
-    raw = raw_file(rel)
+    original = tmp_path / "chat.txt"
+    original.write_text("keep this")
+    raw = process_text_file(original, config.raw_dir / "documents")
     source_record(rel)
 
     def fail_commit():
@@ -162,7 +191,7 @@ def test_failed_commit_restores_the_raw_file(
         patch.setattr(connection, "commit", fail_commit)
         api_client.raise_request_exception = False
         assert api_client.delete(f"/v1/sources?raw_path={rel}").status_code == 500
-    assert raw.exists()
+    assert raw.exists() and raw.with_suffix(".json").exists()
     assert Source.objects.filter(raw_output=rel).exists()
 
 

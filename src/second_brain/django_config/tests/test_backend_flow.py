@@ -2,10 +2,12 @@
 
 import time
 from collections.abc import Callable
+from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
 import pytest
+from django.test import Client
 from numpy.typing import NDArray
 
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL, ModelPurpose
@@ -106,6 +108,27 @@ def test_import_is_queued_then_worker_owns_parsing(api_client, config, tmp_path)
     assert original.exists()
     assert list(config.raw_dir.rglob("*.md"))
     assert api_client.get("/v1/imports").json()[0]["status"] == "complete"
+
+
+def test_forget_and_reimport_reuses_the_original_output_name(
+    api_client: Client, config: PipelineConfig, tmp_path: Path
+) -> None:
+    original = tmp_path / "paper.txt"
+    original.write_text("Research notes")
+    upload = {"paths": [str(original)]}
+    assert send(api_client, "post", "/imports", upload).status_code == 202
+    assert process_next_file(config)
+    raw = config.raw_dir / "documents/paper.md"
+    metadata = raw.with_suffix(".json").read_bytes()
+
+    assert api_client.delete("/v1/sources?raw_path=documents/paper.md").status_code == 204
+    assert original.read_text() == "Research notes"
+    assert send(api_client, "post", "/imports", upload).status_code == 202
+    assert process_next_file(config)
+    assert Source.objects.get().raw_output == "documents/paper.md"
+    assert "Research notes" in raw.read_text()
+    (trashed,) = (config.data_dir / ".trash").glob("*/documents/paper.md")
+    assert trashed.with_suffix(".json").read_bytes() == metadata
 
 
 def test_build_does_not_wait_for_or_pick_up_inflight_imports(api_client, config, tmp_path):

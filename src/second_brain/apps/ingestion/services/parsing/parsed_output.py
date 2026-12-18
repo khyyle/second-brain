@@ -13,6 +13,21 @@ from second_brain.errors import SecondBrainError
 logger = logging.getLogger(__name__)
 
 
+def is_parse_sidecar(path: Path) -> bool:
+    """Recognize parser metadata without claiming unrelated same-name JSON files."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return False
+    fields = {"source", "parse_lane", "pages", "blocks", "diagrams"}
+    if not isinstance(data, dict) or not fields <= data.keys():
+        return False
+    source = data["source"]
+    return isinstance(source, str) and (
+        Path(source).stem == path.stem or source.startswith("chatgpt/")
+    )
+
+
 def write_parse_output(
     result: ParseResult,
     output_dir: Path,
