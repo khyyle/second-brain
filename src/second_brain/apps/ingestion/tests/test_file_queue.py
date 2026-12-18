@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from second_brain.apps.ingestion.services.file_ingestion import process_next_file
+from second_brain.apps.ingestion.services.file_ingestion import process_next_file, recover_files
 from second_brain.apps.ingestion.services.parsing import text_handler
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.apps.library.models import Source
@@ -19,12 +19,16 @@ def _queue(config, name, text):
     return path
 
 
-def test_only_managed_copies_are_consumed(config, tmp_path):
+@pytest.mark.parametrize("status", ["pending", "processing"])
+def test_only_managed_copies_are_consumed(config, tmp_path, api_client, status):
     original = tmp_path / "legacy.md"
     original.write_text("do not touch the original")
-    Manifest().record_pending(original, "documents")
+    row = Manifest().record_pending(original, "documents")
+    Source.objects.filter(pk=row.pk).update(status=status)
+    recover_files(config.data_dir, respawn=False)
     assert not process_next_file(config)
-    assert Source.objects.get().status == "pending"
+    assert api_client.get("/v1/imports").json() == []
+    assert Source.objects.get().status == status
     assert original.read_text() == "do not touch the original"
 
 

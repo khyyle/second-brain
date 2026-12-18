@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.db import transaction
 from django.utils import timezone
 
-from second_brain.apps.ingestion.services.source_manifest import Manifest
+from second_brain.apps.ingestion.services.source_manifest import Manifest, managed_imports
 from second_brain.apps.ingestion.services.source_staging import (
     SUPPORTED_EXTENSIONS,
     stage_source_copy,
@@ -22,7 +22,7 @@ from second_brain.file_hashing import hash_file
 
 def list_imports() -> list[Source]:
     """List waiting files and recorded outcomes; removal tombstones are not queue items."""
-    return list(Source.objects.exclude(status="removed").order_by("-updated_at", "-file_path"))
+    return list(managed_imports().exclude(status="removed").order_by("-updated_at", "-file_path"))
 
 
 def import_files(paths: list[str], source_type: str) -> list[Source]:

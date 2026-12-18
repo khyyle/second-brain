@@ -24,7 +24,9 @@ def curation(config, connected_model):
     return source, skipped, plan
 
 
-@pytest.mark.parametrize("change", [None, "source", "skipped", "plan", "ingestion_active"])
+@pytest.mark.parametrize(
+    "change", [None, "source", "skipped", "plan", "ingestion_active", "legacy_pending"]
+)
 def test_completed_job_cleans_only_unchanged_curation(
     api_client, config, curation, monkeypatch, change
 ):
@@ -42,6 +44,10 @@ def test_completed_job_cleans_only_unchanged_curation(
     elif change == "plan":
         plan.write_text(json.dumps({"groups": [], "new_preview": True}))
 
+    if change == "legacy_pending":
+        original = config.data_dir.parent / "legacy.md"
+        original.write_text("Old external input")
+        Manifest().record_pending(original, "documents")
     if change == "ingestion_active":
         drop = config.drops_dir / "chatgpt" / "archive.json"
         drop.write_text("[]")
@@ -53,8 +59,9 @@ def test_completed_job_cleans_only_unchanged_curation(
     job = Job.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
     assert job.result["sources_compiled"] == 1
-    assert skipped.exists() is (change is not None)
-    assert plan.exists() is (change is not None)
+    changed = change not in (None, "legacy_pending")
+    assert skipped.exists() is changed
+    assert plan.exists() is changed
     assert source.exists()
 
 

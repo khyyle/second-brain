@@ -2,17 +2,16 @@
 
 from pathlib import Path
 
+from second_brain.apps.ingestion.services.source_manifest import managed_imports
 from second_brain.apps.jobs.models import Job
 from second_brain.apps.library.errors import SourceConflictError
-from second_brain.apps.library.models import Source
 
 
 def require_sources_idle(raw_paths: list[str]) -> None:
     """Check under the raw-sources lock, shared with publication and build capture."""
     selected = set(raw_paths)
-    for path, source_type in Source.objects.filter(status="processing").values_list(
-        "file_path", "source_type"
-    ):
+    processing = managed_imports().filter(status="processing")
+    for path, source_type in processing.values_list("file_path", "source_type"):
         file = Path(path)
         # An export may replace any conversation; its output names aren't known until parsed.
         if file.suffix.lower() == ".json":

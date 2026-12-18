@@ -17,7 +17,7 @@ from django.db.models import Case, QuerySet, Value, When
 from django.utils import timezone
 
 from second_brain.apps.ingestion.services.file_imports import drop_path
-from second_brain.apps.ingestion.services.source_manifest import Manifest
+from second_brain.apps.ingestion.services.source_manifest import Manifest, managed_imports
 from second_brain.apps.ingestion.services.source_staging import source_name
 from second_brain.apps.jobs.outcomes import CRASH_REASON
 from second_brain.apps.library.models import Source, TriageDecision
@@ -116,7 +116,7 @@ def recover_files(vault: Path, *, respawn: bool) -> None:
     running. Fail its input rather than immediately feeding it to the parser again.
     """
     with vault_lock("imports"):
-        Source.objects.filter(status="processing").update(
+        managed_imports().filter(status="processing").update(
             status="failed" if respawn else "pending",
             error="The parser stopped unexpectedly while reading this file." if respawn else None,
             updated_at=timezone.now(),
@@ -126,16 +126,14 @@ def recover_files(vault: Path, *, respawn: bool) -> None:
             shutil.rmtree(stage)
 
 
-def _claim_next(config: PipelineConfig) -> Source | None:
+def _claim_next() -> Source | None:
     priority = Case(
         When(file_path__iendswith=".json", then=Value(0)),
         *(When(file_path__iendswith=suffix, then=Value(1)) for suffix in _TEXT_SUFFIXES),
         default=Value(2),
     )
     with transaction.atomic():
-        pending = Source.objects.filter(
-            status="pending", file_path__startswith=f"{config.drops_dir}/"
-        )
+        pending = managed_imports().filter(status="pending")
         row = pending.order_by(priority, "updated_at", "pk").first()
         if row is None:
             return None
@@ -232,7 +230,7 @@ def process_next_file(
     parse_context: Callable
         Worker shutdown may interrupt a parser, never a filesystem commit.
     """
-    row = _claim_next(config)
+    row = _claim_next()
     if row is None:
         return False
     path = Path(row.pk)

@@ -6,13 +6,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, QuerySet
 from django.utils import timezone
 
 from second_brain.apps.ingestion.models import PageCache
 from second_brain.apps.ingestion.services.triage.skipped import SKIPPED_DIRNAME
 from second_brain.apps.library.models import Source
+from second_brain.django_config.paths import get_vault_paths
 from second_brain.file_hashing import hash_file
+
+
+def managed_imports() -> QuerySet[Source]:
+    """Only drops are queue entries. Legacy external paths are provenance, not work."""
+    return Source.objects.filter(file_path__startswith=f"{get_vault_paths().drops_dir}/")
 
 
 def raw_output_exists(raw_dir: Path, raw_output: str | None) -> bool:
