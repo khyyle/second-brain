@@ -10,11 +10,7 @@ from second_brain.errors import SecondBrainError
 
 
 class PageParseError(SecondBrainError):
-    """Raised when a parser fails to extract a page.
-
-    A document with any failed page is marked failed at ingest and
-    surfaced for retry; there is no silent fallback or quality score.
-    """
+    """A parser could not extract a page from a document."""
 
 
 class ParseLane(enum.Enum):

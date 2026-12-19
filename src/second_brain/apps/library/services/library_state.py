@@ -113,7 +113,7 @@ def get_state(config: PipelineConfig) -> dict:
         for the chosen model (None when its price is unknown) and optional deferral
         details; built wiki-page count; the estimated cost of the whole build; grouping
         staleness; review/skipped counts; ingestion failure messages; and undecided
-        chat paths. The view serializes this through LibraryState.
+        chat paths.
 
     Raises
     ------

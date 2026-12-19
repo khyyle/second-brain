@@ -135,7 +135,8 @@ final class ProviderLoginSession: ObservableObject {
         notify?()
     }
 
-    /// Views leave immediately. Quit can await the same cleanup, including a late start reply.
+    /// Close the session immediately and return any pending cleanup task.
+    /// Repeated calls return the same task until cleanup finishes.
     @discardableResult
     func abandon() -> Task<Void, Never>? {
         guard display.phase != .closed else { return operation }

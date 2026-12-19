@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 def _execute_run(run: BuildRun) -> dict:
-    """Execute a build or preview from its captured inputs, outside the claim transaction."""
+    """Verify the input snapshot and run the requested build, dry run or preview."""
     from second_brain.apps.compilation.outcomes import StageOutcome
     from second_brain.apps.compilation.services import build_progress
     from second_brain.apps.compilation.services.build_curation import finalize_build_curation
@@ -88,7 +88,7 @@ def run_attempt(run: BuildRun) -> None:
     Parameters
     ----------
     run: BuildRun
-        Attempt already claimed as running under the build worker lock.
+        A claimed attempt. Only a run still marked as running receives the result.
 
     Returns
     -------

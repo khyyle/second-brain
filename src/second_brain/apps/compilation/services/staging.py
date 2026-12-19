@@ -1,4 +1,4 @@
-"""Select the sources shown in the library and captured for builds and previews."""
+"""Determine source eligibility from raw files, build records and triage decisions."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +12,7 @@ from second_brain.pipeline_config import PipelineConfig
 
 @dataclass(frozen=True)
 class Staging:
-    """Build inputs and the records behind the library's curation counts."""
+    """Eligible sources, current deferrals, undecided chats and recorded verdicts."""
 
     ready: list[str]
     deferred: dict[str, DeferredSource]
@@ -52,8 +52,10 @@ def get_staging(config: PipelineConfig, *, full: bool = False) -> Staging:
     Returns
     -------
     Staging
-        Only ``ready`` paths go into a build. The library also shows current
-        deferrals and chats awaiting triage.
+        ``ready`` lists eligible paths in sorted order. ``deferred`` contains
+        unchanged versions set aside by previous builds. ``pending_triage``
+        lists chats awaiting a decision. ``decisions`` includes all recorded
+        verdicts, even for files no longer present.
     """
     store = BuildStore()
     compiled = {} if full else store.get_compiled()

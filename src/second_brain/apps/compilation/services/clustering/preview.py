@@ -38,8 +38,7 @@ def _group_id(member_rels: list[str]) -> str:
     Returns
     -------
     str
-        A short hex digest, identical across previews when membership is
-        unchanged so user overrides keyed on it survive a re-preview.
+        A short hex digest that stays the same when only the order changes.
     """
     joined = "\n".join(sorted(member_rels))
     return hashlib.sha1(joined.encode("utf-8")).hexdigest()[:12]
@@ -171,7 +170,10 @@ def build_preview(
 
 
 def run_preview(config: PipelineConfig, sources: list[str]) -> dict[str, int]:
-    """Group the captured inputs and replace the saved preview unless stopped."""
+    """Group the captured inputs, then replace the preview and clear its overrides.
+
+    A stop request detected after grouping leaves both files untouched.
+    """
     from second_brain.apps.compilation.services import build_progress
 
     started = build_progress.now_iso()
@@ -190,7 +192,7 @@ def run_preview(config: PipelineConfig, sources: list[str]) -> dict[str, int]:
 
 
 def load_preview(data_dir: Path) -> dict | None:
-    """Return the written preview artifact, or None if absent or invalid.
+    """Read the saved preview as JSON without validating its structure.
 
     Parameters
     ----------
@@ -244,7 +246,7 @@ def apply_overrides(groups: list[dict], overrides: dict) -> list[list[str]]:
     Returns
     -------
     list[list[str]]
-        Member-path groups to hand to the compiler, one per work unit.
+        Groups of source paths after applying exclusions and splits.
     """
     excluded = set(overrides.get("excluded", []))
     split = set(overrides.get("split_groups", []))
@@ -336,7 +338,7 @@ def reconcile_work_units(data_dir: Path, staged: list[str]) -> list[list[str]] |
 
 
 def clear_preview(data_dir: Path) -> None:
-    """Remove the preview artifact and overrides once a build consumes them.
+    """Delete the saved preview and its overrides, ignoring missing files.
 
     Parameters
     ----------

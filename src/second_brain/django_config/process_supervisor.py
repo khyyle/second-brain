@@ -21,7 +21,7 @@ SHUTDOWN_TIMEOUT_SECONDS = 10
 
 @contextmanager
 def supervised_processes() -> Iterator[None]:
-    """Start the workers and stop them when the launcher exits.
+    """Start and monitor worker processes until the context exits.
 
     Ingestion and compilation restart after a crash. Model workers restart at most
     once every thirty seconds. Context exit terminates children, then kills and

@@ -64,11 +64,10 @@ def _finalize_outcome(
     deferred: int,
     left: int,
 ) -> tuple[StageOutcome, str]:
-    """Fill in the run outcome once every unit has been classified.
+    """Determine the build outcome and its explanation.
 
-    A user stop, a failure, or the spend cap is decided in the loop. Anything
-    else is a partial run when sources were set aside, and a clean run
-    otherwise.
+    A stop, failure, or spend cap takes precedence over deferred sources.
+    Otherwise the build is partial if any sources were deferred.
     """
     match outcome:
         case StageOutcome.STOPPED:
@@ -295,23 +294,30 @@ def _compile_work_units(
 
 
 def run_compilation(config: PipelineConfig, work_units: list[list[str]]) -> dict:
-    """Compile the worker's prepared groups and rebuild the wiki views.
+    """Compile the supplied source groups in order, then rebuild the wiki views.
+
+    Each agent conversation covers one group. The compiler commits completed
+    edits to Git and rolls back edits from unfinished conversations.
 
     Parameters
     ----------
     config: PipelineConfig
         Captured build settings and paths to the input snapshot and wiki.
     work_units: list[list[str]]
-        Raw-relative paths grouped by conversation, in build order. An empty
-        plan rebuilds views without calling the provider or committing edits.
+        Each group lists the paths for one agent conversation, relative to
+        ``config.raw_dir``. An empty list rebuilds views without calling the
+        provider or committing edits.
 
     Returns
     -------
     dict
-        Summary statistics including `sources_compiled`, `outcome`,
-        `reason` (one sentence, or empty), `counts` (`completed`,
-        `deferred`, and `left` source counts), and the
-        structure rebuild's keys.
+        ``outcome``, ``reason``, ``sources_compiled``, source ``counts``
+        (completed, deferred and left), and statistics from rebuilding the wiki views.
+
+    Notes
+    -----
+    Compilation needs exclusive write access to the wiki. A rollback resets
+    tracked files and removes untracked files that Git does not ignore.
     """
     wiki_dir = config.wiki_dir
     unit_marker = VaultPaths(config.data_dir).backend_dir / "compile-unit-in-progress"
@@ -346,7 +352,7 @@ def run_compilation(config: PipelineConfig, work_units: list[list[str]]) -> dict
 
 
 def _require_clean_unit_tree(wiki_dir: Path) -> None:
-    """Do not checkpoint or discard ambiguous leftovers from a compile unit."""
+    """Raise WikiRepoError if the wiki has uncommitted changes or untracked files."""
     if _git(wiki_dir, "--git-dir=.git", "status", "--porcelain", "--untracked-files=normal"):
         raise WikiRepoError(
             "The wiki has uncommitted changes that may include unfinished build output. "
@@ -371,9 +377,7 @@ def _git_restore(wiki_dir: Path) -> None:
 
 
 def _git_commit(wiki_dir: Path) -> None:
-    """
-    Checkpoint the wiki after a build step.
-    """
+    """Commit all pending wiki changes with the compilation message."""
     from second_brain.apps.wiki.services.git_history import commit_all
 
     commit_all(wiki_dir, "auto: compilation + structure rebuild")

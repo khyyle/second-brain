@@ -1,4 +1,4 @@
-"""Refresh search on stable wiki edits while the build worker is idle."""
+"""Detect stable wiki edits and update the search index."""
 
 import logging
 import threading
@@ -55,7 +55,7 @@ class _EmbeddingPass:
 
 
 class WikiIndexWatcher:
-    """One worker owns the scan state. Only embedding runs on a background thread."""
+    """Track wiki changes across scans and run one background embedding at a time."""
 
     def __init__(self) -> None:
         self._previous: WikiFingerprint | None = None
@@ -65,7 +65,11 @@ class WikiIndexWatcher:
         self._embedding = _EmbeddingPass()
 
     def scan(self, config: PipelineConfig | VaultPaths) -> None:
-        """Sync stable edits offline; let the next build start without waiting for inference."""
+        """Sync edits stable across two scans and start a pending embedding if ready.
+
+        Skip the scan if the wiki lock is busy. Embedding runs on a separate
+        thread and reads indexed text rather than the live wiki.
+        """
         db = config.search_db_path
         try:
             with vault_lock("wiki", blocking=False):

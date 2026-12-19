@@ -38,7 +38,10 @@ def list_runs(*, status: str | None, limit: int, offset: int) -> dict:
 
 
 def uses_sources(raw_paths: set[str]) -> bool:
-    """Check for captured inputs while the caller holds the raw-sources lock."""
+    """Return whether a queued or running build or preview uses any of these paths.
+
+    The check does not reserve the paths against new requests.
+    """
     active = BuildRun.objects.filter(status__in=BuildRun.ACTIVE_STATUSES)
     return any(
         raw_paths.intersection(payload.get("sources", []))
@@ -47,9 +50,9 @@ def uses_sources(raw_paths: set[str]) -> bool:
 
 
 def claim_next_run() -> BuildRun | None:
-    """Claim the oldest queued attempt in one short IMMEDIATE SQLite transaction.
+    """Atomically mark the oldest queued run as running and record its start time.
 
-    The caller holds the exclusive build worker lock. Execution starts after commit.
+    Return the claimed run, or None if the queue is empty.
     """
     with transaction.atomic():
         run = (
@@ -100,7 +103,10 @@ def retry(run_id: UUID) -> BuildRun:
 
 
 def interrupt_queued_builds() -> int:
-    """Expire provider work from the previous app session before accepting new requests."""
+    """Mark all queued builds except dry runs as interrupted and return the count.
+
+    The query does not distinguish sessions. It leaves grouping previews alone.
+    """
     return BuildRun.objects.filter(
         Q(payload__dry_run=False) | Q(payload__dry_run__isnull=True),
         kind="build",
@@ -113,7 +119,11 @@ def interrupt_queued_builds() -> int:
 
 
 def recover_runs() -> int:
-    """Interrupt abandoned runs on worker respawn, not new requests from this session."""
+    """Mark all running attempts as interrupted and schedule snapshot cleanup.
+
+    Return the number interrupted. Recovery assumes no attempt is still
+    executing. Queued attempts keep their inputs.
+    """
     interrupted = BuildRun.objects.filter(status=BuildRun.Status.RUNNING).update(
         status=BuildRun.Status.INTERRUPTED,
         finished_at=timezone.now(),

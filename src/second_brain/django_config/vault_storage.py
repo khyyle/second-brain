@@ -18,7 +18,7 @@ def vault_lock(name: str, *, blocking: bool = True) -> Iterator[None]:
     Parameters
     ----------
     name: str
-        Internal lock name, never supplied by an HTTP client.
+        Trusted lock name. It forms part of the lock file path without validation.
     blocking: bool
         Wait for the owner, or raise ConflictError immediately if busy.
 

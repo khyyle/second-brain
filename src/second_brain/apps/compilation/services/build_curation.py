@@ -19,14 +19,19 @@ logger = logging.getLogger(__name__)
 def capture_curation_version() -> list[list[str | int]]:
     """Record versions of raw files and grouping files, including skipped sources.
 
-    Requires the raw-sources and grouping locks. Inode and ctime detect replacements
-    and skip/restore moves even when bytes or modification times are unchanged.
+    Inode and ctime detect replacements and moves even when the contents and
+    modification times stay the same.
 
     Returns
     -------
     list[list[str | int]]
         Sorted records of vault-relative path, inode, ctime in nanoseconds, mtime in
         nanoseconds, and byte size. Missing files are omitted.
+
+    Notes
+    -----
+    The scan reads one file at a time. A consistent snapshot requires the
+    raw-sources and grouping locks to prevent changes during the scan.
     """
     paths = get_vault_paths()
     files = list(paths.raw_dir.rglob("*.md")) + [
@@ -54,17 +59,18 @@ def capture_curation_version() -> list[list[str | int]]:
 def finalize_build_curation(captured_version: list | None) -> None:
     """Remove skipped files and grouping data if curation still matches a completed build.
 
-    Only valid after a complete, successful build. Lock contention or changed inputs
-    skip cleanup. Filesystem errors are logged without changing the build outcome.
+    Skip cleanup if a lock is busy, imports are pending or in progress, or the
+    files have changed. Log filesystem errors without raising them.
 
     Parameters
     ----------
     captured_version: list | None
         File versions captured at build submission, or None to skip cleanup.
 
-    Returns
-    -------
-    None
+    Notes
+    -----
+    Cleanup assumes a complete, successful build. The version check detects
+    changes to files, not whether compilation finished.
     """
     if captured_version is None:
         return

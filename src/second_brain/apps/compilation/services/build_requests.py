@@ -1,4 +1,4 @@
-"""Capture build inputs at request time"""
+"""Queue builds and previews and manage saved grouping corrections."""
 
 import json
 from uuid import uuid4
@@ -33,11 +33,11 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
     Parameters
     ----------
     full: bool
-        Include previously built versions. Chat triage eligibility still applies.
+        Include previously built and deferred versions that pass triage.
     dry_run: bool
-        Plan the captured inputs without invoking the compilation agent.
+        Request a plan without compiling any sources.
     preview: bool
-        Compute optional chat grouping instead of building wiki content.
+        Request a new grouping preview instead of a build.
 
     Returns
     -------
@@ -47,12 +47,9 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
 
     Notes
     -----
-    Inputs are copied before the run becomes visible. The worker reclaims
-    abandoned copies on startup under the same lock used here for capture.
-    Builds with eligible inputs check before enqueueing that a provider login is saved
-    and offers the chosen model. This does not contact the provider or prove the login
-    works. The worker checks again at execution time; secrets are never captured with
-    these inputs.
+    For a nonempty build, this checks that a saved login offers the chosen
+    model. The check does not contact the provider or verify the credentials.
+    Dry runs and previews skip it. The snapshot excludes the saved login.
     """
     preferences = get_preferences().model_dump(mode="json")
     config = get_pipeline_config(preferences)
@@ -89,7 +86,8 @@ def get_grouping() -> dict | None:
     -------
     dict | None
         Saved grouping preview with current overrides and what it would cost to build
-        with the model chosen now, or None if no valid preview exists.
+        with the current model, or None if the preview file is missing, unreadable
+        or contains invalid JSON.
     """
     root = get_vault_paths().data_dir
     with vault_lock("grouping"):

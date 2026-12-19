@@ -99,12 +99,10 @@ def count_commits(wiki_dir: Path) -> int:
 
 
 def commit_all(wiki_dir: Path, message: str) -> bool:
-    """Checkpoint the wiki tree before recording a completed build version.
+    """Stage and commit all changes in the wiki, including new and deleted files.
 
-    Initializes the repository on first use, stages everything, and commits
-    with `message`. A clean tree is a no-op. Git failures propagate; successful
-    return guarantees a durable checkpoint or an unchanged working tree.
-    Commits use the application identity without requiring global Git configuration.
+    Initialize the repository on first use. Commits use the application identity
+    without requiring global Git configuration.
 
     Parameters
     ----------
@@ -116,8 +114,7 @@ def commit_all(wiki_dir: Path, message: str) -> bool:
     Returns
     -------
     bool
-        True when a commit was created, False when the tree was clean or git
-        was unchanged.
+        True if Git created a commit, False if there were no changes.
 
     Raises
     ------

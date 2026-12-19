@@ -69,11 +69,7 @@ class CachedPage:
 
 
 class Manifest:
-    """Ingestion persistence through Django's configured database.
-
-    No database path is accepted: the launcher's settings select the one vault.
-    Multi-row transitions use short transactions; parsing runs outside them.
-    """
+    """Store ingestion records and cached pages in Django's configured database."""
 
     def get_ingest_failures(self) -> dict[str, str]:
         """Return each failed file that has a recorded reason.
@@ -134,12 +130,12 @@ class Manifest:
         Parameters
         ----------
         file_path: Path
-            Vault-owned input. Caller holds the imports lock.
+            Path to the vault copy.
         source_type: str
             Lane used to parse the input.
         origin_path: Path | None
-            Set only when copying from an original. Edits to the dropped copy
-            must not replace the hash used to detect changes to the original.
+            Path to the original file. If supplied, the original and the drop
+            share the new hash. Otherwise the original's stored hash is unchanged.
         sha256: str | None
             Hash of the dropped bytes, if already computed during discovery.
 
@@ -147,6 +143,12 @@ class Manifest:
         -------
         Source
             The pending row for this version.
+
+        Notes
+        -----
+        The database transaction does not protect the file. The imports lock
+        keeps other import operations from replacing the copy between hashing
+        and recording it.
         """
         now = timezone.now()
         values = {
@@ -180,7 +182,7 @@ class Manifest:
         Parameters
         ----------
         source_type: str
-            Source lane whose input names must not be reused.
+            Source lane to search.
 
         Returns
         -------
@@ -216,14 +218,10 @@ class Manifest:
     def remove_entries(self, file_paths: list[Path]) -> int:
         """Delete manifest rows for the given source paths.
 
-        Used when source files are removed (e.g. de-duplication cleanup)
-        so the manifest does not retain rows for files that no longer
-        exist.
-
         Parameters
         ----------
         file_paths: list[Path]
-            Source paths whose rows should be deleted.
+            Paths identifying the rows to delete. The files themselves are untouched.
 
         Returns
         -------

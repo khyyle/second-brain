@@ -1,7 +1,7 @@
 """Python wrapper for the adjacent Pi CLI over private stdio.
 
-The process returned by ``spawn`` belongs to the caller. ``run_json`` and ``run_turn``
-own their process.
+``spawn`` returns a live process without waiting for it. ``run_json`` and
+``run_turn`` manage their own subprocesses through cleanup.
 """
 
 import asyncio
@@ -40,7 +40,7 @@ class PiHelperError(SecondBrainError):
 
 
 class PiUsageError(PiHelperError):
-    """The caller supplied arguments that the helper does not accept."""
+    """The helper rejected the command or its arguments."""
 
 
 async def spawn(*args: str, interactive: bool = False) -> Process:
@@ -91,9 +91,7 @@ async def run_json(*args: str) -> object:
 def run_turn(
     provider: str, model: str, context: dict, stop_requested: Callable[[], bool]
 ) -> dict | None:
-    """Send one turn of a build conversation to the chosen model and wait for the reply.
-
-    The build worker is ordinary blocking code, so this does not use the event loop.
+    """Send one model turn and block until it finishes, times out or is stopped.
 
     Parameters
     ----------
@@ -109,9 +107,9 @@ def run_turn(
     Returns
     -------
     dict | None
-        The helper's result: ``outcome``, and with it the assistant ``message`` to append
-        or the reason there is none, plus ``cost_usd`` (None when unknown). None if the
-        turn was stopped.
+        The turn outcome, the assistant message for a complete reply, and
+        ``cost_usd`` for a submitted turn. Unknown costs are None. A stopped
+        turn returns None instead of a result.
 
     Raises
     ------

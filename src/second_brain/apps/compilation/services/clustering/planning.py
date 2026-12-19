@@ -8,7 +8,7 @@ from second_brain.pipeline_config import PipelineConfig
 def group_sources(
     config: PipelineConfig, sources: list[str], progress: ProgressCallback | None = None
 ) -> list[list[str]]:
-    """Group the supplied sources when no reviewed grouping is available."""
+    """Cluster the selected lanes, or return one group per source if disabled."""
     if not config.clustering.enabled:
         return [[source] for source in sources]
     return cluster_scoped_sources(
@@ -24,8 +24,7 @@ def group_sources(
 def split_oversized(clusters: list[list[str]], max_size: int) -> list[list[str]]:
     """Split clusters larger than ``max_size`` into bounded batches.
 
-    A single agent run stays a bounded, coherent unit, so any cluster
-    larger than the cap is divided into batches that each fit one run.
+    Preserve the order of clusters and of sources within each cluster.
 
     Parameters
     ----------

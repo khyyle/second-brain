@@ -187,9 +187,7 @@ def _handwriting_pages_cached(
     Raises
     ------
     PageParseError
-        Propagated from the parser if any page fails. The document is
-        marked failed and nothing from a failed batch is cached, so a
-        retry re-OCRs cleanly.
+        The parser failed on a page. No new pages from this batch are cached.
     """
     parser = _get_chandra(config)
     lane = ParseLane.CHANDRA.value

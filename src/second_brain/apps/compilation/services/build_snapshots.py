@@ -55,7 +55,10 @@ def verified_snapshot(run_id: UUID, hashes: dict[str, str]) -> Path:
 
 
 def discard_snapshot(job_id: UUID) -> None:
-    """Remove only the private inputs. Cleanup failures must not change the run's outcome."""
+    """Remove the private inputs and their parent directory if it becomes empty.
+
+    Ignore missing files and log other filesystem errors without raising them.
+    """
     try:
         raw = snapshot_dir(job_id)
         if raw.exists():
@@ -69,7 +72,7 @@ def discard_snapshot(job_id: UUID) -> None:
 
 
 def prune_snapshots() -> None:
-    """Reclaim old snapshots and copies left by a crash before enqueue or after completion."""
+    """Remove snapshots whose IDs do not belong to queued or running attempts."""
     try:
         jobs = _jobs_dir()
         if not jobs.is_dir():

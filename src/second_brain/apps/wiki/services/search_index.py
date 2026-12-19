@@ -154,7 +154,7 @@ class SearchIndex:
 
     @contextmanager
     def _vec_conn(self) -> Iterator[sqlite3.Connection]:
-        """Open vector storage, reporting setup failures only to callers that need it."""
+        """Open a connection with sqlite-vec loaded and the vector table initialized."""
         with self._conn() as conn:
             try:
                 import sqlite_vec
@@ -175,10 +175,7 @@ class SearchIndex:
 
     @staticmethod
     def _apply_pragmas(conn: sqlite3.Connection) -> None:
-        """Enable WAL and a busy timeout so the request path and the
-        background embedder can read and write the same database
-        concurrently without spurious 'database is locked' failures.
-        """
+        """Enable concurrent reads with WAL and wait briefly for busy database locks."""
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(f"PRAGMA busy_timeout={int(BUSY_TIMEOUT_SECONDS * 1000)}")
 
@@ -830,11 +827,7 @@ class SearchIndex:
             conn.execute("DELETE FROM wiki_links WHERE source = ?", (stem,))
 
     def _touch_mtime(self, stem: str, mtime: float) -> None:
-        """Refresh a page's stored mtime without re-indexing its content.
-
-        Used when a file's mtime changed but its content hash did not, so
-        future syncs can skip it via the cheap mtime gate.
-        """
+        """Refresh a page's stored mtime without re-indexing its content."""
         with self._conn() as conn:
             conn.execute("UPDATE wiki_meta SET mtime = ? WHERE stem = ?", (mtime, stem))
 

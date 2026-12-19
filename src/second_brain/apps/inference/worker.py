@@ -67,7 +67,7 @@ def main(purpose: ModelPurpose) -> None:
     preparing = True
 
     def request_shutdown(signum: int, frame: FrameType | None) -> None:
-        """Interrupt model preparation or let the server loop clean up its child."""
+        """Signal shutdown and exit immediately if model preparation is still underway."""
         stop.set()
         if preparing:
             # Interrupt downloads; no child process needs to be reaped yet.
@@ -166,15 +166,14 @@ def _prepare_server_config(
 
 @contextmanager
 def _track_worker_status(model: LocalModel, directory: Path) -> Iterator[WorkerStatus]:
-    """Publish startup status and retain failures after the worker exits.
+    """Publish startup status and keep an error record if the operation fails.
 
     Parameters
     ----------
     model: LocalModel
         Model whose worker owns the status file.
     directory: Path
-        Vault backend directory. The per-purpose worker lock must remain held
-        throughout this context so another worker cannot replace its status.
+        Vault backend directory containing the status file.
 
     Yields
     ------
@@ -182,6 +181,11 @@ def _track_worker_status(model: LocalModel, directory: Path) -> Iterator[WorkerS
         Initial worker identity with phase starting. Normal exit and successful
         SystemExit remove the status file; exceptions and nonzero SystemExit
         retain an error record and propagate unchanged.
+
+    Notes
+    -----
+    Each model purpose has one status file. Exclusive access for the duration
+    of the context prevents cleanup from deleting another process's status.
     """
     status = WorkerStatus(
         purpose=model.purpose, model=model.name, pid=os.getpid(), phase="starting"

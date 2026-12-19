@@ -50,15 +50,15 @@ def triage_source(config: PipelineConfig, rel: str, stop: Event) -> TriageDecisi
     config: PipelineConfig
         Active vault and current triage preferences.
     rel: str
-        Raw-relative path from a scan of eligible chat lanes.
+        Path to a chat relative to raw/.
     stop: Event
-        Shutdown signal. Discard a model result that arrives after shutdown.
+        A stop request prevents classification or discards a pending result.
 
     Returns
     -------
     TriageDecision | None
-        Committed verdict, or None if the source was skipped or changed in flight.
-        Inference failures propagate so the worker can back off.
+        The saved verdict, including a skip verdict, or None if no new decision
+        was recorded. Inference failures propagate without recording a verdict.
     """
     store = TriageStore()
     try:

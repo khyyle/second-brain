@@ -8,7 +8,19 @@ from second_brain.apps.library.errors import SourceConflictError
 
 
 def require_sources_idle(raw_paths: list[str]) -> None:
-    """Check under the raw-sources lock, shared with publication and build capture."""
+    """Check whether an import, build or preview is using any selected source.
+
+    Raises
+    ------
+    SourceConflictError
+        A parse could replace a selected source, or a queued or running build
+        or preview has captured it.
+
+    Notes
+    -----
+    This check does not reserve sources. The raw-sources lock prevents
+    publication or a new capture between the check and a subsequent edit.
+    """
     selected = set(raw_paths)
     processing = managed_imports().filter(status="processing")
     for path, source_type in processing.values_list("file_path", "source_type"):

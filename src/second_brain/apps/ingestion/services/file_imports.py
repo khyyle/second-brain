@@ -1,4 +1,4 @@
-"""Validate and stage imports; parsing and model work belong to the ingestion worker."""
+"""Validate, queue, retry and remove copies of imported files."""
 
 from pathlib import Path
 from uuid import uuid4
@@ -108,7 +108,10 @@ def drop_path(file_path: str) -> Path:
 
 
 def delete_import(file_path: str) -> None:
-    """Trash the copy. Retain its origin and hash so a later scan respects removal."""
+    """Trash the drop and mark its record as removed if it has a tracked original.
+
+    Records without a tracked original are deleted.
+    """
     paths = get_vault_paths()
     with vault_lock("imports"), reversible_moves() as files, transaction.atomic(durable=True):
         path = drop_path(file_path)

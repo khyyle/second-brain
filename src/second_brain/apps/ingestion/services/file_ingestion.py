@@ -112,10 +112,20 @@ def _scratch(vault: Path) -> Path:
 
 
 def recover_files(vault: Path, *, respawn: bool) -> None:
-    """Recover interrupted parses and triage moves under the exclusive worker lock.
+    """Recover interrupted parses, restore unconfirmed skips and remove scratch files.
 
-    A supervisor respawn is evidence that the previous parser died with the app still
-    running. Fail its input rather than immediately feeding it to the parser again.
+    Parameters
+    ----------
+    vault: Path
+        Vault containing the raw sources and parse attempts.
+    respawn: bool
+        Mark in-progress imports as failed if True, or return them to the queue
+        if False. Marking them failed prevents a crash loop on the same input.
+
+    Notes
+    -----
+    Recovery needs exclusive access to the ingestion queue because it treats
+    every in-progress parse as abandoned.
     """
     with vault_lock("imports"):
         managed_imports().filter(status="processing").update(
@@ -165,7 +175,11 @@ def _version(path: Path) -> _Version:
 def _current_input(
     row: Source, claim: QuerySet, before: _Version | None = None
 ) -> _Version | None:
-    """Under imports, discard stale attempts, including edits not yet seen by the watcher."""
+    """Return the current file version if it still matches the claim, else None.
+
+    Requeue changed inputs and mark missing or unreadable inputs as failed.
+    The imports lock protects the claim check and update from other import operations.
+    """
     if not claim.exists():
         return None
     try:
@@ -236,9 +250,10 @@ def process_next_file(
     config: PipelineConfig
         Vault and current parser preferences.
     on_publish: Callable | None
-        Wake triage after a committed publish in a triaged lane.
+        Callback invoked after publishing a file in a configured triage lane.
     parse_context: Callable
-        Worker shutdown may interrupt a parser, never a filesystem commit.
+        Factory for a context manager that wraps parsing only. Publication
+        and database updates happen outside this context.
     """
     row = _claim_next()
     if row is None:

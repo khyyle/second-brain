@@ -36,7 +36,7 @@ struct ClusterGroup: Decodable, Identifiable {
         members.contains { rawPaths.contains($0.rel) }
     }
 
-    /// The group limited to members still staged, or nil once none are.
+    /// Return the group with only members in `rawPaths`, or `nil` if none match.
     func narrowed(to rawPaths: Set<String>) -> ClusterGroup? {
         let staged = members.filter { rawPaths.contains($0.rel) }
         guard !staged.isEmpty else { return nil }

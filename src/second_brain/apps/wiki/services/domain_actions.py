@@ -1,11 +1,8 @@
-"""Bulk domain vocabulary edits — list, rename, merge, and delete.
+"""List, rename, merge and delete wiki domains.
 
-A domain lives in two places that must stay in lockstep: the ``domains`` list in
-each page's frontmatter (the truth) and the ``domains`` map in
-``_meta/topic_schema.yaml`` (the canonical vocabulary). These operations rewrite
-both, prune stale per-domain views, and regenerate derived structure so counts
-and ``_views/domains/`` stay correct. The search index is reconciled separately
-by the caller, which holds the search configuration.
+Domain edits update page frontmatter and ``_meta/topic_schema.yaml``, remove
+obsolete domain views and rebuild the wiki structure. They commit the changes
+to Git but do not update the search index.
 """
 
 from __future__ import annotations
@@ -187,8 +184,8 @@ def _remap(wiki_dir: Path, mapping: dict[str, str | None]) -> int:
 def _rewrite_page(content: str, mapping: dict[str, str | None]) -> str | None:
     """Return page content with frontmatter domains remapped, or None to skip.
 
-    None means the page has no frontmatter/domains, or the remap leaves the list
-    unchanged, so the caller can avoid a needless write.
+    Return None if the frontmatter is missing or malformed, the page has no
+    domains, or the domain list would stay the same.
     """
     match = _FRONTMATTER_RE.match(content)
     if not match:

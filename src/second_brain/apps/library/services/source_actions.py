@@ -25,7 +25,7 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
     Parameters
     ----------
     paths: VaultPaths
-        Startup-owned paths for the active vault. Django settings select the matching database.
+        Paths for the vault associated with the configured database.
     raw_path: str
         Logical Markdown path relative to raw/, such as "chatgpt/chat.md". Use the
         same path for a skipped source; do not include the .skipped/ prefix.
@@ -39,16 +39,17 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
     InvalidSourcePathError
         The path is unsafe, follows a symlink, or identifies a directory.
     SourceConflictError
-        Both active and skipped copies exist, or a move would overwrite a file.
+        A parse, build or preview uses the source, both active and skipped
+        copies exist, or a move would overwrite a file.
 
     Notes
     -----
     Removes provenance for the deleted output plus its triage and build records in
     one transaction. A queued replacement retains its independent queue entry.
     Repeating a deletion succeeds. Shared page-cache entries and original watched
-    files are preserved. A failed database write/commit restores both parser outputs.
-    Filesystem/database failures propagate. This service must own the outer database
-    transaction so file recovery also covers commit failure; it is not crash recovery.
+    files are preserved. File moves remain reversible until the outermost
+    transaction commits. A failed write or commit restores the moved files
+    and propagates the error. This does not cover a process crash.
     """
     with (
         vault_lock("raw-sources", blocking=False),
@@ -80,7 +81,7 @@ def delete_source(paths: VaultPaths, raw_path: str) -> None:
 
 
 def stage_recompile(paths: VaultPaths, raw_paths: list[str]) -> None:
-    """Clear completion/deferral marks atomically; the next manual build does the work.
+    """Clear compiled and deferred records for the selected sources in one transaction.
 
     Parameters
     ----------
@@ -101,12 +102,12 @@ def stage_recompile(paths: VaultPaths, raw_paths: list[str]) -> None:
     SourceNotFoundError
         A selected raw file is missing.
     SourceConflictError
-        A selected source is skipped, or both active and skipped copies exist.
+        A selected source is in use, skipped or present in both locations.
 
     Notes
     -----
-    Validates the full selection before clearing records. Existing triage decisions
-    still apply; skipped sources must be restored before requesting recompilation.
+    Validates the full selection before clearing records. This leaves triage
+    decisions intact and does not start a build.
     """
     selected = list(dict.fromkeys(raw_paths))
     with vault_lock("raw-sources", blocking=False), transaction.atomic():

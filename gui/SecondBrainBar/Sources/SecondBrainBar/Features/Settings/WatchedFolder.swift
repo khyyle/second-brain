@@ -11,12 +11,12 @@ struct WatchedFolder: Identifiable, Codable, Equatable {
     var id: String { name }
 }
 
-/// Naming helpers for a new folder; persistence uses /settings.
+/// Source names for watched folders.
 enum WatchedFolderNames {
     static let reservedNames: Set<String> = ["chatgpt", "documents"]
 
-    /// A filesystem-safe, unique source name derived from a folder URL,
-    /// avoiding the reserved built-ins and any already-watched names.
+    /// Derive a source name from the folder URL, adding a numeric suffix
+    /// if the name is reserved or appears in `existing`.
     static func uniqueName(for folderURL: URL, existing: [WatchedFolder]) -> String {
         let base = folderURL.lastPathComponent
             .lowercased()

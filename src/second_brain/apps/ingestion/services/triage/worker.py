@@ -30,7 +30,7 @@ _status_lock = Lock()
 
 
 class TriageStatus(BaseModel):
-    """Transient triage activity shared by the worker and desktop snapshot."""
+    """The chat being classified or the latest triage error."""
 
     current_source: str | None
     started_at: datetime | None
@@ -42,7 +42,7 @@ def _status_path() -> Path:
 
 
 def clear_triage_status() -> None:
-    """Clear transient state; the ingest process also calls this on daemon shutdown."""
+    """Remove the triage status file if present and log any removal error."""
     try:
         with _status_lock:
             _status_path().unlink(missing_ok=True)
@@ -80,11 +80,11 @@ def run_triage(stop: Event, wake: Event) -> None:
     Parameters
     ----------
     stop: Event
-        Set on shutdown to abandon unfinished inference and interrupt retry backoff.
+        Stops processing and interrupts retry backoff. An idle wait ends only
+        when its timeout expires or ``wake`` is set.
     wake: Event
-        Set after publishing to a triaged lane and on shutdown to interrupt idle waits.
-        Publications during a pass cause one additional scan. They do not bypass
-        backoff after an inference failure.
+        Interrupts the idle wait. A signal during a pass triggers another scan
+        without shortening the delay after an inference failure.
     """
     clear_triage_status()
     backoff = _INITIAL_BACKOFF
