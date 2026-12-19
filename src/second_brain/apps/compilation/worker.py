@@ -63,14 +63,14 @@ def _execute_run(run: BuildRun) -> dict:
             "outcome": "ok",
         }
 
-    from second_brain.apps.compilation.services.compiler import StageOutcome, run_compilation
+    from second_brain.apps.compilation.services.compiler import CompilationOutcome, run_compilation
     from second_brain.apps.wiki.services.wiki_queries import refresh_index
 
     with vault_lock("wiki", blocking=False):
         result = run_compilation(config, units)
         refresh_index(config)
         if (
-            result.get("outcome") == StageOutcome.OK
+            result.get("outcome") == CompilationOutcome.OK
             and result.get("sources_compiled", 0) > 0
             and not build_progress.stop_requested()
         ):

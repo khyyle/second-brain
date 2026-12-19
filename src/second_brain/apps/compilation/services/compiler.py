@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 _INLINE_SOURCE_WINDOW_FRACTION = 0.6
 
 
-class StageOutcome(Enum):
+class CompilationOutcome(Enum):
     """Result of compilation across all groups, distinct from the run's queue status."""
 
     OK = "ok"
@@ -69,35 +69,35 @@ def _spend_cap_reason(left: int) -> str:
 
 
 def _finalize_outcome(
-    outcome: StageOutcome,
+    outcome: CompilationOutcome,
     reason: str,
     deferred: int,
     left: int,
-) -> tuple[StageOutcome, str]:
+) -> tuple[CompilationOutcome, str]:
     """Determine the build outcome and its explanation.
 
     A stop, failure, or spend cap takes precedence over deferred sources.
     Otherwise the build is partial if any sources were deferred.
     """
     match outcome:
-        case StageOutcome.STOPPED:
+        case CompilationOutcome.STOPPED:
             return outcome, ""
-        case StageOutcome.FAILED:
+        case CompilationOutcome.FAILED:
             return outcome, reason
-        case StageOutcome.CAPPED:
+        case CompilationOutcome.CAPPED:
             return outcome, _spend_cap_reason(left)
     if deferred:
-        return StageOutcome.PARTIAL, _set_aside_reason(deferred)
-    return StageOutcome.OK, ""
+        return CompilationOutcome.PARTIAL, _set_aside_reason(deferred)
+    return CompilationOutcome.OK, ""
 
 
 def _outcome_fields(
-    outcome: StageOutcome,
+    outcome: CompilationOutcome,
     reason: str,
     completed: int = 0,
     deferred: int = 0,
     left: int = 0,
-) -> dict[str, StageOutcome | str | dict[str, int]]:
+) -> dict[str, CompilationOutcome | str | dict[str, int]]:
     return {
         "outcome": outcome,
         "reason": reason,
@@ -222,7 +222,7 @@ def _compile_work_units(
     compiled_count = 0
     deferred_count = 0
     cumulative_cost: float | None = 0.0
-    outcome = StageOutcome.OK
+    outcome = CompilationOutcome.OK
     reason = ""
     total = len(work_units)
     staged_count = sum(len(unit) for unit in work_units)
@@ -232,12 +232,12 @@ def _compile_work_units(
         for index, unit in enumerate(work_units):
             if stop_requested():
                 logger.info("Stop requested before group %d/%d", index + 1, total)
-                outcome = StageOutcome.STOPPED
+                outcome = CompilationOutcome.STOPPED
                 break
             # An unknown cost cannot be held to the cap.
             if cost_cap > 0 and cumulative_cost is not None and cumulative_cost >= cost_cap:
                 logger.info("Build cost cap reached before group %d/%d", index + 1, total)
-                outcome = StageOutcome.CAPPED
+                outcome = CompilationOutcome.CAPPED
                 break
             # An edit made after this snapshot remains staged for a later build.
             unit_hashes = _hash_sources(config.raw_dir, unit)
@@ -271,16 +271,16 @@ def _compile_work_units(
                     compiled_count += len(unit)
                 case RunOutcome.STOPPED:
                     logger.info("Stopped during %s; unfinished edits discarded", ", ".join(unit))
-                    outcome = StageOutcome.STOPPED
+                    outcome = CompilationOutcome.STOPPED
                     break
                 case RunOutcome.COST_CAPPED:
                     logger.info("Build cost cap reached during %s", ", ".join(unit))
-                    outcome = StageOutcome.CAPPED
+                    outcome = CompilationOutcome.CAPPED
                     break
                 case RunOutcome.PROVIDER_FAILED | RunOutcome.FAILED:
                     # These failures would affect later groups too; leave them staged.
                     logger.error("Build stopped: %s", result.reason)
-                    outcome = StageOutcome.FAILED
+                    outcome = CompilationOutcome.FAILED
                     reason = result.reason
                     break
                 case RunOutcome.EXHAUSTED | RunOutcome.TOO_LARGE:
@@ -344,7 +344,7 @@ def run_compilation(config: PipelineConfig, work_units: list[list[str]]) -> dict
         return {
             **rebuild_structure(wiki_dir),
             "sources_compiled": 0,
-            **_outcome_fields(StageOutcome.OK, ""),
+            **_outcome_fields(CompilationOutcome.OK, ""),
         }
 
     # The login or its models can change after the build was queued.

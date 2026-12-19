@@ -12,7 +12,7 @@ from second_brain.apps.compilation.services import compiler
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
 from second_brain.apps.compilation.services.build_log import BUILD_LOG_FILENAME
 from second_brain.apps.compilation.services.build_records import BuildStore
-from second_brain.apps.compilation.services.compiler import StageOutcome
+from second_brain.apps.compilation.services.compiler import CompilationOutcome
 from second_brain.apps.compilation.tests.fakes import (
     Turn,
     finished,
@@ -46,7 +46,7 @@ def test_expected_failure_inside_a_conversation_keeps_its_reason(
 
     monkeypatch.setattr(compiler, "run_agent", unavailable)
     result = compiler.run_compilation(config, units)
-    assert result["outcome"] == StageOutcome.FAILED
+    assert result["outcome"] == CompilationOutcome.FAILED
     assert result["reason"] == "Keychain denied access to the provider credential."
     assert restored == [True]
 
@@ -183,7 +183,7 @@ def test_build_stops_when_cost_cap_reached(
     # a -> $1, b -> $2, then cumulative ($2) hits the cap before c.
     assert runs == ["a.md", "b.md"]
     assert stats["sources_compiled"] == 2
-    assert stats["outcome"] is StageOutcome.CAPPED
+    assert stats["outcome"] is CompilationOutcome.CAPPED
     assert stats["reason"] == "Reached the spend cap per build with 1 source left."
     assert stats["counts"] == {"completed": 2, "deferred": 0, "left": 1}
 
@@ -270,7 +270,7 @@ def test_exhausted_unit_is_deferred_not_compiled(
     assert deferred_sources["a.md"].retryable
     assert set(build_store.get_compiled()) == {"b.md"}
     assert stats["sources_compiled"] == 1
-    assert stats["outcome"] is StageOutcome.PARTIAL
+    assert stats["outcome"] is CompilationOutcome.PARTIAL
     assert stats["reason"] == "1 source was set aside."
     assert stats["counts"] == {"completed": 1, "deferred": 1, "left": 0}
 
@@ -298,7 +298,7 @@ def test_cost_capped_unit_stays_staged_not_deferred(
     # The capped unit ends the build; nothing after it runs.
     assert runs == ["a.md"]
     assert stats["sources_compiled"] == 0
-    assert stats["outcome"] is StageOutcome.CAPPED
+    assert stats["outcome"] is CompilationOutcome.CAPPED
     assert stats["reason"] == "Reached the spend cap per build with 2 sources left."
     assert stats["counts"] == {"completed": 0, "deferred": 0, "left": 2}
     assert build_store.get_compiled() == {}
@@ -361,7 +361,7 @@ def test_unexpected_failure_stops_build_and_keeps_units_staged(
 
     assert len(attempts) == 1
     assert stats["sources_compiled"] == 0
-    assert stats["outcome"] is StageOutcome.FAILED
+    assert stats["outcome"] is CompilationOutcome.FAILED
     assert stats["reason"] == CRASH_REASON
     assert stats["counts"] == {"completed": 0, "deferred": 0, "left": 2}
     assert build_store.get_deferred() == {}
@@ -404,7 +404,7 @@ def test_provider_failure_stops_build_and_keeps_units_staged(
     assert len(turns.contexts) == 1
     assert build_store.get_compiled() == {}
     assert build_store.get_deferred() == {}
-    assert stats["outcome"] is StageOutcome.FAILED
+    assert stats["outcome"] is CompilationOutcome.FAILED
     assert stats["reason"] == "The model provider did not answer. Build again."
     assert stats["counts"] == {"completed": 0, "deferred": 0, "left": 2}
 
@@ -429,7 +429,7 @@ def test_stop_before_first_unit_is_stopped(
 
     stats = compiler.run_compilation(config, units)
 
-    assert stats["outcome"] is StageOutcome.STOPPED
+    assert stats["outcome"] is CompilationOutcome.STOPPED
     assert stats["reason"] == ""
     assert stats["counts"] == {"completed": 0, "deferred": 0, "left": 2}
     assert stats["sources_compiled"] == 0
