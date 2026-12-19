@@ -68,7 +68,7 @@ def _execute_run(run: BuildRun) -> dict:
     from second_brain.apps.wiki.services.wiki_queries import refresh_index
 
     with vault_lock("wiki", blocking=False):
-        result = run_compilation(config, source_paths=sources, work_units=units)
+        result = run_compilation(config, units)
         refresh_index(config)
         if (
             result.get("outcome") == StageOutcome.OK

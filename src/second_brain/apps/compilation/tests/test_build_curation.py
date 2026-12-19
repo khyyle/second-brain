@@ -60,6 +60,7 @@ def test_completed_job_cleans_only_unchanged_curation(
     job = BuildRun.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
     assert job.result["sources_compiled"] == 1
+    assert job.result["counts"] == {"completed": 1, "deferred": 0, "left": 0}
     changed = change not in (None, "legacy_pending")
     assert skipped.exists() is changed
     assert plan.exists() is changed

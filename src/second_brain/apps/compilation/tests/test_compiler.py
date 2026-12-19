@@ -21,13 +21,12 @@ from second_brain.apps.compilation.tests.fakes import (
     tool_call,
     tool_use,
 )
-from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.wiki.services.git_history import commit_all
 from second_brain.apps.wiki.services.wiki_structure import serialize_page
 from second_brain.django_config.errors import DependencyError
 from second_brain.errors import CRASH_REASON
-from second_brain.pipeline_config import CompilationConfig, PipelineConfig, TriageConfig
+from second_brain.pipeline_config import CompilationConfig, PipelineConfig
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("connected_model")]
 
@@ -38,7 +37,7 @@ def test_expected_failure_inside_a_conversation_keeps_its_reason(
     read_job_progress,
 ):
     restored = []
-    _stage(monkeypatch, config, ["notes.md"])
+    units = _single_source_units(config, "notes.md")
     monkeypatch.setattr(compiler, "_git_commit", lambda _: None)
     monkeypatch.setattr(compiler, "_git_restore", lambda _: restored.append(True))
 
@@ -46,7 +45,7 @@ def test_expected_failure_inside_a_conversation_keeps_its_reason(
         raise DependencyError("Keychain denied access to the provider credential.")
 
     monkeypatch.setattr(compiler, "run_agent", unavailable)
-    result = compiler.run_compilation(config)
+    result = compiler.run_compilation(config, units)
     assert result["outcome"] == StageOutcome.FAILED
     assert result["reason"] == "Keychain denied access to the provider credential."
     assert restored == [True]
@@ -56,19 +55,16 @@ def _build_config(tmp_path: Path) -> PipelineConfig:
     config = PipelineConfig(
         data_dir=tmp_path / "sb",
         compilation=CompilationConfig(max_cost_per_build_usd=2.0),
-        triage=TriageConfig(enabled=False),
     )
     config.ensure_directories()
     return config
 
 
-def _stage(monkeypatch: pytest.MonkeyPatch, config: PipelineConfig, raw_paths: list[str]) -> None:
-    """Stage these sources for the build, writing a raw file for any the test didn't."""
-    for rel in raw_paths:
-        raw_file = config.raw_dir / rel
-        if not raw_file.exists():
-            raw_file.write_text(f"# {rel}\n", encoding="utf-8")
-    monkeypatch.setattr(compiler, "find_new_sources", lambda *_: list(raw_paths))
+def _single_source_units(config: PipelineConfig, *paths: str) -> list[list[str]]:
+    """Write one source per conversation."""
+    for rel in paths:
+        (config.raw_dir / rel).write_text(f"# {rel}\n", encoding="utf-8")
+    return [[rel] for rel in paths]
 
 
 def test_tool_turns_stay_uncommitted_until_the_conversation_finishes(
@@ -78,7 +74,7 @@ def test_tool_turns_stay_uncommitted_until_the_conversation_finishes(
     config = config.model_copy(
         update={"compilation": config.compilation.model_copy(update={"explore_tools": False})}
     )
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    units = _single_source_units(config, "a.md", "b.md")
     build_store = BuildStore()
     checkpoints: list[set[str]] = []
     rebuilds: list[Path] = []
@@ -116,7 +112,7 @@ def test_tool_turns_stay_uncommitted_until_the_conversation_finishes(
         lambda _context: finish("Beta", {"a.md"}, [set(), set()]),
     )
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     assert len(turns.contexts) == 4
     assert stats["sources_compiled"] == 2
@@ -139,7 +135,7 @@ def test_an_unfinished_conversation_restores_saved_pages_and_removes_new_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: RunOutcome
 ) -> None:
     config = _build_config(tmp_path)
-    _stage(monkeypatch, config, ["a.md"])
+    units = _single_source_units(config, "a.md")
     saved_page = config.wiki_dir / "concepts/saved.md"
     saved_page.parent.mkdir(exist_ok=True)
     original = serialize_page({"title": "Saved", "domains": ["testing"]}, "Saved content.")
@@ -156,7 +152,7 @@ def test_an_unfinished_conversation_restores_saved_pages_and_removes_new_pages(
 
     monkeypatch.setattr(compiler, "run_agent", leave_unfinished_edits)
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     assert stats["sources_compiled"] == 0
     assert BuildStore().get_compiled() == {}
@@ -170,7 +166,7 @@ def test_build_stops_when_cost_cap_reached(
     """run_compilation stops before the source that would cross the cost cap."""
     config = _build_config(tmp_path)
 
-    _stage(monkeypatch, config, ["a.md", "b.md", "c.md"])
+    units = _single_source_units(config, "a.md", "b.md", "c.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
     monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
 
@@ -182,7 +178,7 @@ def test_build_stops_when_cost_cap_reached(
 
     monkeypatch.setattr(compiler, "run_agent", fake_run_agent)
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     # a -> $1, b -> $2, then cumulative ($2) hits the cap before c.
     assert runs == ["a.md", "b.md"]
@@ -197,7 +193,8 @@ def test_the_heartbeat_names_the_group_being_built(
 ) -> None:
     config = _build_config(tmp_path)
 
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    for name in ("a.md", "b.md", "c.md"):
+        (config.raw_dir / name).write_text(name)
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
     monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
 
@@ -210,45 +207,18 @@ def test_the_heartbeat_names_the_group_being_built(
 
     monkeypatch.setattr(compiler, "run_agent", fake_run_agent)
 
-    compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, [["a.md", "b.md"], ["c.md"]])
 
-    assert heartbeat_sources == [["a.md"], ["b.md"]]
+    assert heartbeat_sources == [["a.md", "b.md"], ["c.md"]]
+    assert stats["sources_compiled"] == 3
     assert read_job_progress()["running"] is False
-
-
-def test_each_finished_group_is_reported_as_it_finishes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_job_progress
-) -> None:
-    config = _build_config(tmp_path)
-    _stage(monkeypatch, config, ["a.md", "b.md"])
-    monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
-    monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
-    monkeypatch.setattr(compiler, "_git_restore", lambda *_: None)
-
-    outcomes = {"a.md": RunOutcome.COMPLETED, "b.md": RunOutcome.EXHAUSTED}
-
-    def fake_run_agent(_config, unit, **_kwargs) -> RunResult:
-        return RunResult(0.0, outcomes[unit[0]], "didn't finish")
-
-    monkeypatch.setattr(compiler, "run_agent", fake_run_agent)
-    finished_after: list[set[str]] = []
-    build_store = BuildStore()
-
-    compiler.run_compilation(
-        config,
-        on_unit_finished=lambda: finished_after.append(
-            set(build_store.get_compiled()) | set(build_store.get_deferred())
-        ),
-    )
-
-    assert finished_after == [{"a.md"}, {"a.md", "b.md"}]
 
 
 def test_only_committed_groups_reach_the_build_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_job_progress
 ) -> None:
     config = _build_config(tmp_path)
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    units = _single_source_units(config, "a.md", "b.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
     monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
     monkeypatch.setattr(compiler, "_git_restore", lambda *_: None)
@@ -265,7 +235,7 @@ def test_only_committed_groups_reach_the_build_log(
 
     monkeypatch.setattr(compiler, "run_agent", fake_run_agent)
 
-    compiler.run_compilation(config)
+    compiler.run_compilation(config, units)
 
     log_lines = (config.data_dir / BUILD_LOG_FILENAME).read_text(encoding="utf-8").splitlines()
     entries = [json.loads(line) for line in log_lines]
@@ -281,17 +251,18 @@ def test_exhausted_unit_is_deferred_not_compiled(
     config = _build_config(tmp_path)
     build_store = BuildStore()
 
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    units = _single_source_units(config, "a.md", "b.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
 
     def fake_run_agent(_config, unit, **_kwargs) -> RunResult:
         if unit == ["a.md"]:
             return RunResult(0.1, RunOutcome.EXHAUSTED, "failed to compile within 20 agent turns")
+        assert "a.md" in build_store.get_deferred()
         return RunResult(0.1, RunOutcome.COMPLETED)
 
     monkeypatch.setattr(compiler, "run_agent", fake_run_agent)
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     deferred_sources = build_store.get_deferred()
     assert set(deferred_sources) == {"a.md"}
@@ -311,7 +282,7 @@ def test_cost_capped_unit_stays_staged_not_deferred(
     config = _build_config(tmp_path)
     build_store = BuildStore()
 
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    units = _single_source_units(config, "a.md", "b.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
 
     runs: list[str] = []
@@ -322,7 +293,7 @@ def test_cost_capped_unit_stays_staged_not_deferred(
 
     monkeypatch.setattr(compiler, "run_agent", fake_run_agent)
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     # The capped unit ends the build; nothing after it runs.
     assert runs == ["a.md"]
@@ -352,14 +323,13 @@ def test_over_window_unit_defers_preflight_without_api_call(
 
     monkeypatch.setattr(model_selection, "chosen_model", small_model)
     (config.raw_dir / "huge.md").write_text("x" * 10_000, encoding="utf-8")
-    _stage(monkeypatch, config, ["huge.md"])
 
     def fail_run_agent(*_a, **_k):
         raise AssertionError("agent must not run for an over-window unit")
 
     monkeypatch.setattr(compiler, "run_agent", fail_run_agent)
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, [["huge.md"]])
 
     assert stats["sources_compiled"] == 0
     deferred_sources = build_store.get_deferred()
@@ -375,12 +345,10 @@ def test_unexpected_failure_stops_build_and_keeps_units_staged(
     config = _build_config(tmp_path)
     build_store = BuildStore()
 
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    units = _single_source_units(config, "a.md", "b.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
     monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
     monkeypatch.setattr(compiler, "_git_restore", lambda *_: None)
-    (config.raw_dir / "a.md").write_text("body", encoding="utf-8")
-    (config.raw_dir / "b.md").write_text("body", encoding="utf-8")
     attempts: list[list[str]] = []
 
     def raise_unexpected(_config, unit, **_kwargs):
@@ -389,7 +357,7 @@ def test_unexpected_failure_stops_build_and_keeps_units_staged(
 
     monkeypatch.setattr(compiler, "run_agent", raise_unexpected)
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     assert len(attempts) == 1
     assert stats["sources_compiled"] == 0
@@ -407,47 +375,35 @@ def test_a_request_the_provider_finds_too_large_defers_not_retries(
     config = _build_config(tmp_path)
     build_store = BuildStore()
 
-    _stage(monkeypatch, config, ["a.md"])
+    units = _single_source_units(config, "a.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
-    (config.raw_dir / "a.md").write_text("body", encoding="utf-8")
 
     turns = install_fake(monkeypatch, no_reply("too_large"))
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     assert len(turns.contexts) == 1
     assert stats["sources_compiled"] == 0
     assert set(build_store.get_deferred()) == {"a.md"}
 
 
-def test_provider_failure_stops_build_and_keeps_curation(
+def test_provider_failure_stops_build_and_keeps_units_staged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_job_progress
 ) -> None:
-    """A provider failure stops the build and leaves skipped files and the preview."""
     config = _build_config(tmp_path)
     build_store = BuildStore()
-    skipped = config.raw_dir / ".skipped" / "chatgpt"
-    skipped.mkdir(parents=True)
-    (skipped / "junk.md").write_text("y", encoding="utf-8")
-    (config.raw_dir / "a.md").write_text("alpha", encoding="utf-8")
-    (config.raw_dir / "b.md").write_text("beta", encoding="utf-8")
-    # Not valid preview JSON, so grouping stays one source per run.
-    (config.data_dir / ".clusters.json").write_text("{not json", encoding="utf-8")
-
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    units = _single_source_units(config, "a.md", "b.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
     monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
     monkeypatch.setattr(compiler, "_git_restore", lambda *_: None)
 
     turns = install_fake(monkeypatch, no_reply("error"))
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     assert len(turns.contexts) == 1
     assert build_store.get_compiled() == {}
     assert build_store.get_deferred() == {}
-    assert (config.raw_dir / ".skipped" / "chatgpt" / "junk.md").is_file()
-    assert (config.data_dir / ".clusters.json").is_file()
     assert stats["outcome"] is StageOutcome.FAILED
     assert stats["reason"] == "The model provider did not answer. Build again."
     assert stats["counts"] == {"completed": 0, "deferred": 0, "left": 2}
@@ -459,7 +415,7 @@ def test_stop_before_first_unit_is_stopped(
     """A stop requested before the first unit ends the build with nothing run."""
     config = _build_config(tmp_path)
 
-    _stage(monkeypatch, config, ["a.md", "b.md"])
+    units = _single_source_units(config, "a.md", "b.md")
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
     monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
     monkeypatch.setattr(
@@ -471,54 +427,9 @@ def test_stop_before_first_unit_is_stopped(
 
     monkeypatch.setattr(compiler, "run_agent", fail_if_called)
 
-    stats = compiler.run_compilation(config)
+    stats = compiler.run_compilation(config, units)
 
     assert stats["outcome"] is StageOutcome.STOPPED
     assert stats["reason"] == ""
     assert stats["counts"] == {"completed": 0, "deferred": 0, "left": 2}
     assert stats["sources_compiled"] == 0
-
-
-def test_full_build_purges_skipped_holding(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_job_progress
-) -> None:
-    """A build that compiles every staged source clears the holding folder."""
-    config = _build_config(tmp_path)
-    TriageStore().record("chatgpt/junk.md", "skip", 1.0)
-    skipped = config.raw_dir / ".skipped" / "chatgpt"
-    skipped.mkdir(parents=True, exist_ok=True)
-    (skipped / "junk.md").write_text("y", encoding="utf-8")
-
-    _stage(monkeypatch, config, ["a.md"])
-    monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
-    monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
-    monkeypatch.setattr(
-        compiler, "run_agent", lambda *_a, **_k: RunResult(0.1, RunOutcome.COMPLETED)
-    )
-
-    stats = compiler.run_compilation(config)
-
-    assert stats["outcome"] is StageOutcome.OK
-    assert stats["reason"] == ""
-    assert stats["counts"] == {"completed": 1, "deferred": 0, "left": 0}
-    assert not (config.raw_dir / ".skipped").exists()
-
-
-def test_incomplete_build_keeps_skipped_holding(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_job_progress
-) -> None:
-    """A failed unit leaves the holding folder for the next attempt."""
-    config = _build_config(tmp_path)
-    skipped = config.raw_dir / ".skipped" / "chatgpt"
-    skipped.mkdir(parents=True, exist_ok=True)
-    (skipped / "junk.md").write_text("y", encoding="utf-8")
-
-    _stage(monkeypatch, config, ["a.md"])
-    monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
-    monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
-    monkeypatch.setattr(compiler, "_git_restore", lambda *_: None)
-    monkeypatch.setattr(compiler, "run_agent", lambda *_a, **_k: RunResult(0.0, RunOutcome.FAILED))
-
-    compiler.run_compilation(config)
-
-    assert (config.raw_dir / ".skipped" / "chatgpt" / "junk.md").is_file()

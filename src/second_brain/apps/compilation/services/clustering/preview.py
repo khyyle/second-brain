@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 from second_brain.apps.compilation.services.clustering.planning import group_sources
+from second_brain.apps.compilation.services.clustering.sources import ProgressCallback
 from second_brain.apps.preferences.services.agent_provider.model_selection import ModelPrice
 from second_brain.django_config.vault_storage import atomic_write, vault_lock
 from second_brain.pipeline_config import PipelineConfig
@@ -125,44 +125,19 @@ def with_estimates(plan: dict, price: ModelPrice | None) -> dict:
     return {**plan, "groups": groups, "estimated_cost_usd": total}
 
 
-def _staged_sources(config: PipelineConfig) -> list[str]:
-    """Return the raw paths the build would compile: new and worthwhile.
-
-    Parameters
-    ----------
-    config: PipelineConfig
-        Application configuration.
-
-    Returns
-    -------
-    list[str]
-        Sorted relative raw paths staged for compilation.
-    """
-    from second_brain.apps.compilation.services.staging import find_new_sources
-    from second_brain.apps.ingestion.services.triage.pipeline import worthwhile_sources
-
-    new_sources = find_new_sources(config)
-    if config.triage.enabled:
-        new_sources = worthwhile_sources(config, new_sources)
-    return new_sources
-
-
 def build_preview(
-    config: PipelineConfig,
-    progress: Callable[[int, int], None] | None = None,
-    *,
-    sources: list[str] | None = None,
+    config: PipelineConfig, sources: list[str], progress: ProgressCallback | None = None
 ) -> dict:
-    """Cluster the staged sources and return a preview artifact dict.
+    """Group the captured sources for review.
 
     Parameters
     ----------
     config: PipelineConfig
         Vault paths and clustering settings.
-    progress: Callable[[int, int], None] | None
+    sources: list[str]
+        Paths relative to the input snapshot.
+    progress: ProgressCallback | None
         Called with `(done, total)` as sources are embedded.
-    sources: list[str] | None
-        Explicit raw-relative source paths, or None to discover eligible sources.
 
     Returns
     -------
@@ -170,8 +145,7 @@ def build_preview(
         The preview artifact: metadata plus a list of group descriptors,
         each with a stable id, representative title, and members.
     """
-    staged = _staged_sources(config) if sources is None else sources
-    clusters = group_sources(config, staged, progress)
+    clusters = group_sources(config, sources, progress)
 
     groups: list[dict] = []
     for members in clusters:
@@ -190,7 +164,7 @@ def build_preview(
         "generated_at": datetime.now(UTC).isoformat(),
         "algorithm": config.clustering.algorithm,
         "enabled": config.clustering.enabled,
-        "source_count": len(staged),
+        "source_count": len(sources),
         "group_count": len(groups),
         "groups": groups,
     }
@@ -207,7 +181,7 @@ def run_preview(config: PipelineConfig, sources: list[str]) -> dict[str, int]:
             phase="grouping", current=done, total=total, started_at=started
         )
 
-    artifact = build_preview(config, progress, sources=sources)
+    artifact = build_preview(config, sources, progress)
     if not build_progress.stop_requested():
         with vault_lock("grouping"):
             atomic_write(config.data_dir / CLUSTERS_FILENAME, json.dumps(artifact))

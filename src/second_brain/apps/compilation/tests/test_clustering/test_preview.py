@@ -8,11 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from second_brain.apps.compilation.services.clustering import preview as preview_mod
 from second_brain.apps.compilation.services.clustering.preview import (
     CLUSTERS_FILENAME,
     OVERRIDES_FILENAME,
     apply_overrides,
+    build_preview,
     clear_preview,
     group_cost_usd,
     load_preview,
@@ -162,13 +162,8 @@ def test_build_preview_groups_sources(tmp_path: Path, monkeypatch: pytest.Monkey
         "second_brain.apps.compilation.services.clustering.planning.get_clusterer",
         lambda config: object(),
     )
-    monkeypatch.setattr(
-        preview_mod,
-        "_staged_sources",
-        lambda config: ["chatgpt/a.md", "chatgpt/b.md", "chatgpt/c.md"],
-    )
 
-    artifact = preview_mod.build_preview(stub_config)
+    artifact = build_preview(stub_config, ["chatgpt/a.md", "chatgpt/b.md", "chatgpt/c.md"])
 
     assert artifact["source_count"] == 3
     assert artifact["group_count"] == 2

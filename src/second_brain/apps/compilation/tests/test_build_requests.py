@@ -140,9 +140,22 @@ def test_dry_run_keeps_captured_grouping_and_skips_versions_built_while_queued(a
     assert result["work_units"] == [["a.md", "c.md"], ["d.md"]]
 
 
-def test_no_sources_does_not_require_a_login(api_client, login):
+@pytest.mark.parametrize("route", ["/builds", "/grouping-plan/preview"])
+def test_empty_request_needs_no_login_and_ignores_later_imports(api_client, config, login, route):
     login["connected"] = False
-    assert build(api_client).status_code == 202
+    response = api_client.post(f"/v1{route}", data={}, content_type="application/json")
+    assert response.status_code == 202
+    (config.raw_dir / "later.md").write_text("Arrived after submission")
+
+    run_attempt(claim_next_run())
+
+    job = BuildRun.objects.get(pk=response.json()["id"])
+    assert job.status == "succeeded", job.error
+    if route == "/builds":
+        assert job.result["counts"] == {"completed": 0, "deferred": 0, "left": 0}
+        assert not (config.wiki_dir / ".git").exists()
+    else:
+        assert api_client.get("/v1/grouping-plan").json()["groups"] == []
 
 
 @pytest.mark.parametrize(

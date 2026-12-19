@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import assert_never
@@ -23,14 +23,9 @@ from second_brain.apps.compilation.services.agent.loop import (
 )
 from second_brain.apps.compilation.services.build_log import record_built_pages
 from second_brain.apps.compilation.services.build_records import BuildStore
-from second_brain.apps.compilation.services.clustering.planning import (
-    group_sources,
-    split_oversized,
-)
-from second_brain.apps.compilation.services.staging import find_new_sources
-from second_brain.apps.ingestion.services.triage.skipped import purge_skipped
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.wiki.services.git_history import WikiRepoError, _git
+from second_brain.apps.wiki.services.topic_schema import register_domains, write_default_schema
 from second_brain.apps.wiki.services.wiki_structure import rebuild_structure
 from second_brain.django_config.paths import VaultPaths
 from second_brain.django_config.vault_storage import atomic_write
@@ -42,35 +37,6 @@ logger = logging.getLogger(__name__)
 
 # Sources leave room for instructions, tools, and the conversation history.
 _INLINE_SOURCE_WINDOW_FRACTION = 0.6
-
-
-def _build_work_units(config: PipelineConfig, new_sources: list[str]) -> list[list[str]]:
-    """Group staged sources into the per-run work units for this build.
-
-    A reviewed cluster preview drives the build where each group is narrowed to the
-    sources still staged, and any staged source the preview did not cover is
-    compiled on its own. With no preview, sources are clustered fresh when
-    clustering is enabled, otherwise each compiles alone. Groups beyond the
-    per-run source budget are split.
-
-    Parameters
-    ----------
-    config: PipelineConfig
-        Vault paths and clustering settings.
-    new_sources: list[str]
-        Staged source paths relative to ``config.raw_dir``.
-
-    Returns
-    -------
-    list[list[str]]
-        Source groups, one per agent run.
-    """
-    from second_brain.apps.compilation.services.clustering.preview import reconcile_work_units
-
-    clusters = reconcile_work_units(config.data_dir, new_sources)
-    if clusters is None:
-        clusters = group_sources(config, new_sources)
-    return split_oversized(clusters, config.clustering.max_sources_per_run)
 
 
 def _hash_sources(raw_dir: Path, raw_paths: list[str]) -> dict[str, str]:
@@ -218,12 +184,9 @@ def _run_unit(
 def _compile_work_units(
     config: PipelineConfig,
     work_units: list[list[str]],
-    build_store: BuildStore,
     *,
     context_window: int,
-    started_at: str,
     unit_marker: Path,
-    on_unit_finished: Callable[[], None] | None,
 ) -> dict:
     """Compile each conversation and apply its commit, deferral, or stop outcome.
 
@@ -233,24 +196,20 @@ def _compile_work_units(
         Vault paths and build limits.
     work_units: list[list[str]]
         Source groups, in build order.
-    build_store: BuildStore
-        Compiled and set-aside source records.
     context_window: int
         Tokens the chosen model accepts in one request.
-    started_at: str
-        Overall build start time.
     unit_marker: Path
         Private vault file left behind if a conversation exits without a checkpoint or rollback.
-    on_unit_finished: Callable[[], None] | None
-        Refresh derived state after a commit or deferral.
 
     Returns
     -------
     dict
         Completed source count, build outcome, reason, and remaining counts.
     """
-    from second_brain.apps.compilation.services.build_progress import stop_requested
+    from second_brain.apps.compilation.services.build_progress import now_iso, stop_requested
 
+    build_store = BuildStore()
+    started_at = now_iso()
     compiled_count = 0
     deferred_count = 0
     cumulative_cost: float | None = 0.0
@@ -280,8 +239,6 @@ def _compile_work_units(
                 )
                 logger.warning("Deferred oversized source group: %s", ", ".join(unit))
                 deferred_count += len(unit)
-                if on_unit_finished is not None:
-                    on_unit_finished()
                 continue
 
             atomic_write(unit_marker, "\n".join(unit))
@@ -327,55 +284,26 @@ def _compile_work_units(
                     deferred_count += len(unit)
                 case _:
                     assert_never(result.outcome)
-            if on_unit_finished is not None:
-                on_unit_finished()
 
     logger.info("Compiled %d sources for %s", compiled_count, describe_cost(cumulative_cost))
     left_count = staged_count - compiled_count - deferred_count
     outcome, reason = _finalize_outcome(outcome, reason, deferred_count, left_count)
-    # Incomplete builds leave curation open for a later attempt.
-    if compiled_count == staged_count and config.raw_input_dir is None:
-        from second_brain.apps.compilation.services.clustering.preview import clear_preview
-
-        purge_skipped(config.raw_dir)
-        clear_preview(config.data_dir)
     return {
         "sources_compiled": compiled_count,
         **_outcome_fields(outcome, reason, compiled_count, deferred_count, left_count),
     }
 
 
-def run_compilation(
-    config: PipelineConfig,
-    force_full: bool = False,
-    dry_run: bool = False,
-    on_unit_finished: Callable[[], None] | None = None,
-    *,
-    source_paths: list[str] | None = None,
-    work_units: list[list[str]] | None = None,
-) -> dict:
-    """Run the full compilation pipeline.
-
-    Executes agent-driven content synthesis, deterministic
-    structure rebuild, and git auto-commit.
+def run_compilation(config: PipelineConfig, work_units: list[list[str]]) -> dict:
+    """Compile the worker's prepared groups and rebuild the wiki views.
 
     Parameters
     ----------
     config: PipelineConfig
-        Application configuration.
-    force_full: bool
-        If `True`, recompile all sources regardless of
-        what is already built.
-    dry_run: bool
-        If `True`, skip agent execution and git commit.
-    on_unit_finished: Callable[[], None] | None
-        Called after each group is committed or set aside, so a reader of
-        the staged set sees finished sources leave it during the build.
-    source_paths: list[str] | None
-        Captured raw-relative paths to compile, or None to discover and triage eligible
-        sources.
-    work_units: list[list[str]] | None
-        Captured source groups, or None to compute grouping for this build.
+        Captured build settings and paths to the input snapshot and wiki.
+    work_units: list[list[str]]
+        Raw-relative paths grouped by conversation, in build order. An empty
+        plan rebuilds views without calling the provider or committing edits.
 
     Returns
     -------
@@ -386,11 +314,6 @@ def run_compilation(
         structure rebuild's keys.
     """
     wiki_dir = config.wiki_dir
-    raw_dir = config.raw_dir
-    build_store = BuildStore()
-
-    from second_brain.apps.wiki.services.topic_schema import write_default_schema
-
     unit_marker = VaultPaths(config.data_dir).backend_dir / "compile-unit-in-progress"
     if unit_marker.exists():
         # A clean tree is safe to use, not proof the unit finished. If Git committed
@@ -401,61 +324,24 @@ def run_compilation(
     if not (wiki_dir / "_meta" / "topic_schema.yaml").exists():
         write_default_schema(wiki_dir)
 
-    if source_paths is not None:
-        new_sources = source_paths
-    elif force_full:
-        new_sources = sorted(str(f.relative_to(raw_dir)) for f in raw_dir.rglob("*.md"))
-    else:
-        new_sources = find_new_sources(config)
+    if not work_units:
+        return {
+            **rebuild_structure(wiki_dir),
+            "sources_compiled": 0,
+            **_outcome_fields(StageOutcome.OK, ""),
+        }
 
-    # Triage already ran during ingestion (free, local). Catch up anything
-    # still undecided, then drop review, skip, and chats that never got a
-    # decision so an interrupted sort cannot reach the paid build.
-    if new_sources and config.triage.enabled and source_paths is None:
-        from second_brain.apps.ingestion.services.triage.pipeline import (
-            triage_pending,
-            worthwhile_sources,
-        )
-
-        # Catch anything ingested before triage existed.
-        triage_pending(config)
-        new_sources = worthwhile_sources(config, new_sources)
-
-    summary = {"sources_compiled": 0, **_outcome_fields(StageOutcome.OK, "")}
-    if not new_sources:
-        logger.info("No worthwhile sources to compile")
-        return {**rebuild_structure(wiki_dir), **summary}
-    if dry_run:
-        logger.info("[dry-run] Would compile: %s", new_sources)
-    else:
-        from second_brain.apps.compilation.services.build_progress import now_iso
-
-        logger.info("Compiling %d worthwhile sources", len(new_sources))
-        # The login or its models can change after the build was queued.
-        model = async_to_sync(model_selection.chosen_model)(
-            config.compilation.provider, config.compilation.model
-        )
-        _git_commit(wiki_dir)
-
-        started_at = now_iso()
-        if work_units is None:
-            work_units = _build_work_units(config, new_sources)
-        summary = _compile_work_units(
-            config,
-            work_units,
-            build_store,
-            context_window=model.context_window,
-            started_at=started_at,
-            unit_marker=unit_marker,
-            on_unit_finished=on_unit_finished,
-        )
-
+    # The login or its models can change after the build was queued.
+    model = async_to_sync(model_selection.chosen_model)(
+        config.compilation.provider, config.compilation.model
+    )
+    _git_commit(wiki_dir)
+    summary = _compile_work_units(
+        config, work_units, context_window=model.context_window, unit_marker=unit_marker
+    )
     stats = rebuild_structure(wiki_dir)
-    if not dry_run:
-        from second_brain.apps.wiki.services.topic_schema import register_domains
-
-        register_domains(wiki_dir, set(stats.get("domains", {})))
-        _git_commit(wiki_dir)
+    register_domains(wiki_dir, set(stats.get("domains", {})))
+    _git_commit(wiki_dir)
     return {**stats, **summary}
 
 

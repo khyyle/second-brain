@@ -92,17 +92,6 @@ def triage_source(config: PipelineConfig, rel: str, stop: Event) -> TriageDecisi
         return None
 
 
-def triage_pending(config: PipelineConfig) -> dict[str, int]:
-    """Classify eligible sources once for callers that run a synchronous pipeline."""
-    counts = {decision.value: 0 for decision in TriageDecision}
-    stop = Event()
-    for rel in find_untriaged_sources(config, TriageStore()):
-        decision = triage_source(config, rel, stop)
-        if decision is not None:
-            counts[decision.value] += 1
-    return counts
-
-
 def worthwhile_sources(config: PipelineConfig, sources: list[str]) -> list[str]:
     """Exclude held decisions and, when triage is enabled, undecided chats."""
     decisions = TriageStore().get_decisions()
