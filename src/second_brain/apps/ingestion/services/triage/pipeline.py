@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-from pathlib import Path
 from threading import Event
 
 from django.db import transaction
@@ -90,21 +89,3 @@ def triage_source(config: PipelineConfig, rel: str, stop: Event) -> TriageDecisi
     except (OSError, InvalidSourcePathError, SourceConflictError) as exc:
         logger.warning("Skipping triage for %s: %s", rel, exc)
         return None
-
-
-def worthwhile_sources(config: PipelineConfig, sources: list[str]) -> list[str]:
-    """Exclude held decisions and, when triage is enabled, undecided chats."""
-    decisions = TriageStore().get_decisions()
-    kept = []
-    for rel in sources:
-        decision = decisions.get(rel)
-        if decision in {TriageDecision.REVIEW, TriageDecision.SKIP}:
-            continue
-        if (
-            config.triage.enabled
-            and decision is None
-            and Path(rel).parts[0] in config.triage.sources
-        ):
-            continue
-        kept.append(rel)
-    return kept

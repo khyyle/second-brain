@@ -1,10 +1,23 @@
-"""Determine which source versions are staged or set aside, without running a build."""
+"""Select the sources shown in the library and captured for builds and previews."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from second_brain.apps.compilation.services.build_records import BuildStore, DeferredSource
+from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
+from second_brain.apps.library.services.source_files import existing_source
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
+
+
+@dataclass(frozen=True)
+class Staging:
+    """Build inputs and the records behind the library's curation counts."""
+
+    ready: list[str]
+    deferred: dict[str, DeferredSource]
+    pending_triage: list[str]
+    decisions: dict[str, str]
 
 
 def _raw_sources(raw_dir: Path) -> list[str]:
@@ -26,59 +39,45 @@ def _record_is_current(recorded_hash: str | None, raw_file: Path) -> bool:
     return recorded_hash is None or recorded_hash == hash_file(raw_file)
 
 
-def find_new_sources(config: PipelineConfig) -> list[str]:
-    """
-    Find raw source files that haven't been compiled in their current version.
-
-    A source whose file changed since it was built is staged again. Set-aside
-    sources (a prior run ended without completing) are excluded until their
-    file changes or the user explicitly restages them.
+def get_staging(config: PipelineConfig, *, full: bool = False) -> Staging:
+    """Select eligible raw files without running triage or grouping.
 
     Parameters
     ----------
     config: PipelineConfig
-        Application configuration.
+        Vault paths and triage rules.
+    full: bool
+        Ignore previous builds and deferrals, but still honor triage decisions.
 
     Returns
     -------
-    list[str]
-        Sorted relative paths of raw sources to compile.
+    Staging
+        Only ``ready`` paths go into a build. The library also shows current
+        deferrals and chats awaiting triage.
     """
-    raw_dir = config.raw_dir
-    build_store = BuildStore()
-    compiled_hashes = build_store.get_compiled()
-    deferred_sources = build_store.get_deferred()
-
-    new_sources: list[str] = []
-    for rel in _raw_sources(raw_dir):
-        raw_file = raw_dir / rel
-        if rel in deferred_sources and _record_is_current(
-            deferred_sources[rel].content_hash, raw_file
-        ):
+    store = BuildStore()
+    compiled = {} if full else store.get_compiled()
+    deferred = {} if full else store.get_deferred()
+    decisions = TriageStore().get_decisions()
+    ready: list[str] = []
+    pending: list[str] = []
+    set_aside: dict[str, DeferredSource] = {}
+    for rel in _raw_sources(config.raw_dir):
+        raw_file = existing_source(config.data_dir, rel)
+        decision = decisions.get(rel)
+        awaiting_triage = (
+            config.triage.enabled
+            and rel.split("/", 1)[0] in config.triage.sources
+            and decision is None
+        )
+        if awaiting_triage:
+            pending.append(rel)
+        if rel in deferred and _record_is_current(deferred[rel].content_hash, raw_file):
+            set_aside[rel] = deferred[rel]
             continue
-        if rel in compiled_hashes and _record_is_current(compiled_hashes[rel], raw_file):
+        if awaiting_triage or decision in {"review", "skip"}:
             continue
-        new_sources.append(rel)
-    return new_sources
-
-
-def find_set_aside_sources(config: PipelineConfig) -> dict[str, DeferredSource]:
-    """
-    Find set-aside sources whose file is still the version that was set aside.
-
-    Parameters
-    ----------
-    config: PipelineConfig
-        Application configuration.
-
-    Returns
-    -------
-    dict[str, DeferredSource]
-        Relative raw path mapped to why the build set it aside.
-    """
-    raw_dir = config.raw_dir
-    return {
-        rel: deferred
-        for rel, deferred in BuildStore().get_deferred().items()
-        if (raw_dir / rel).exists() and _record_is_current(deferred.content_hash, raw_dir / rel)
-    }
+        if rel in compiled and _record_is_current(compiled[rel], raw_file):
+            continue
+        ready.append(rel)
+    return Staging(ready, set_aside, pending, decisions)

@@ -13,8 +13,7 @@ from second_brain.apps.compilation.services.build_snapshots import (
     snapshot_dir,
 )
 from second_brain.apps.compilation.services.clustering import preview as clustering
-from second_brain.apps.compilation.services.staging import find_new_sources
-from second_brain.apps.ingestion.services.triage.pipeline import worthwhile_sources
+from second_brain.apps.compilation.services.staging import get_staging
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.preferences.services.user_settings import (
     get_pipeline_config,
@@ -60,19 +59,7 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
         root = snapshot_dir(run_id)
         root.mkdir(parents=True, mode=0o700)
         try:
-            sources = (
-                sorted(
-                    str(path.relative_to(config.raw_dir))
-                    for path in config.raw_dir.rglob("*.md")
-                    if not any(
-                        part.startswith(".") for part in path.relative_to(config.raw_dir).parts
-                    )
-                )
-                if full
-                else find_new_sources(config)
-            )
-            # Turning off automatic classification doesn't release review or skip decisions.
-            sources = worthwhile_sources(config, sources)
+            sources = get_staging(config, full=full).ready
             if sources and not dry_run and not preview:
                 async_to_sync(model_selection.chosen_model)(
                     config.compilation.provider, config.compilation.model

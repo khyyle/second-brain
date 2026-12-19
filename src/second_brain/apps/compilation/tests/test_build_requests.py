@@ -121,6 +121,35 @@ def test_build_uses_the_displayed_staged_set_after_turning_off_triage(
     assert BuildRun.objects.get(pk=response.json()["id"]).result["planned_sources"] == staged
 
 
+@pytest.mark.parametrize("full", [False, True])
+def test_full_build_includes_built_and_deferred_versions_but_still_honors_triage(
+    api_client, config, build_store, triage_store, full
+):
+    for name in ("built", "deferred", "kept", "pending", "review", "skip"):
+        path = config.raw_dir / "chatgpt" / f"{name}.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(name)
+        if name != "pending":
+            verdict = name if name in {"review", "skip"} else "worthwhile"
+            triage_store.record(f"chatgpt/{name}.md", verdict, 1.0)
+    hidden = config.raw_dir / ".skipped"
+    hidden.mkdir()
+    (hidden / "old.md").write_text("Hidden copy")
+    build_store.mark_compiled({"chatgpt/built.md": hash_file(config.raw_dir / "chatgpt/built.md")})
+    build_store.defer_sources(
+        {"chatgpt/deferred.md": hash_file(config.raw_dir / "chatgpt/deferred.md")},
+        "Too large",
+        retryable=False,
+    )
+
+    response = build(api_client, {"full": full, "dry_run": True})
+    assert response.status_code == 202
+    run_attempt(claim_next_run())
+    result = BuildRun.objects.get(pk=response.json()["id"]).result
+    expected = ["chatgpt/built.md", "chatgpt/deferred.md"] if full else []
+    assert result["planned_sources"] == [*expected, "chatgpt/kept.md"]
+
+
 def test_dry_run_keeps_captured_grouping_and_skips_versions_built_while_queued(api_client, config):
     paths = ["a.md", "b.md", "c.md", "d.md"]
     for path in paths:

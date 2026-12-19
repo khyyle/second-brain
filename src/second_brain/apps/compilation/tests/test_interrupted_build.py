@@ -38,7 +38,7 @@ def test_retry_after_kill_preserves_unfinished_page_and_user_edits(
 ) -> None:
     from second_brain.apps.compilation.services import compiler
     from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
-    from second_brain.apps.compilation.services.staging import find_new_sources
+    from second_brain.apps.compilation.services.staging import get_staging
     from second_brain.apps.wiki.services.git_history import WikiRepoError, commit_all
 
     wiki = config.wiki_dir
@@ -83,7 +83,7 @@ def test_retry_after_kill_preserves_unfinished_page_and_user_edits(
     assert git("status", "--porcelain") == status
     assert notes.read_text() == "User edit"
     assert (wiki / "concepts/partial.md").read_text() == "Unfinished page."
-    assert find_new_sources(config) == ["a.md"]
+    assert get_staging(config).ready == ["a.md"]
 
     # The user chooses what to keep; only then may a new build spend and checkpoint.
     (wiki / "concepts/partial.md").unlink()
@@ -135,7 +135,7 @@ def test_failed_build_record_keeps_the_git_checkpoint_and_leaves_source_staged(
     from second_brain.apps.compilation.services import compiler
     from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
     from second_brain.apps.compilation.services.build_records import BuildStore
-    from second_brain.apps.compilation.services.staging import find_new_sources
+    from second_brain.apps.compilation.services.staging import get_staging
     from second_brain.apps.wiki.services.git_history import WikiRepoError
 
     (config.raw_dir / "a.md").write_text("Source")
@@ -165,14 +165,14 @@ def test_failed_build_record_keeps_the_git_checkpoint_and_leaves_source_staged(
     compiler.run_compilation(config, [])
     assert notes.read_text() == "Ordinary edit after clean recovery"
     assert page.read_text() == "Completed unit"
-    assert find_new_sources(config) == ["a.md"]
+    assert get_staging(config).ready == ["a.md"]
 
 
 @pytest.mark.usefixtures("connected_model")
 def test_failed_rollback_keeps_the_marker_until_the_wiki_is_clean(config: PipelineConfig) -> None:
     from second_brain.apps.compilation.services import compiler
     from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
-    from second_brain.apps.compilation.services.staging import find_new_sources
+    from second_brain.apps.compilation.services.staging import get_staging
     from second_brain.apps.wiki.services.git_history import WikiRepoError
 
     (config.raw_dir / "a.md").write_text("Source")
@@ -191,4 +191,4 @@ def test_failed_rollback_keeps_the_marker_until_the_wiki_is_clean(config: Pipeli
     with pytest.raises(WikiRepoError, match="uncommitted"):
         compiler.run_compilation(config, [])
     assert page.read_text() == "Unfinished page"
-    assert find_new_sources(config) == ["a.md"]
+    assert get_staging(config).ready == ["a.md"]
