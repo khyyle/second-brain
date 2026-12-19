@@ -2,7 +2,7 @@
 
 import pytest
 
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.jobs.services.job_queue import claim_next_job
 from second_brain.apps.jobs.worker import run_attempt
 from second_brain.apps.preferences.services.user_settings import update_preferences
@@ -59,7 +59,7 @@ def test_a_missing_login_or_model_rejects_the_request_without_a_job_or_copies(
     response = build(api_client)
     assert response.status_code == 409
     assert response.json() == {"detail": reason}
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
     assert not list((config.data_dir / ".backend" / "jobs").iterdir())
     assert staged_document.exists()
 
@@ -81,7 +81,7 @@ def test_a_failing_helper_is_a_dependency_error_before_acceptance(
     login["error"] = pi_helper.PiHelperError(HELPER_FAILED)
     response = build(api_client)
     assert (response.status_code, response.json()) == (503, {"detail": HELPER_FAILED})
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -112,7 +112,7 @@ def test_build_uses_the_displayed_staged_set_after_turning_off_triage(
     response = build(api_client, {"dry_run": True})
     assert response.status_code == 202
     run_attempt(claim_next_job())
-    assert Job.objects.get(pk=response.json()["id"]).result["planned_sources"] == staged
+    assert BuildRun.objects.get(pk=response.json()["id"]).result["planned_sources"] == staged
 
 
 def test_no_sources_does_not_require_a_login(api_client, login):

@@ -16,12 +16,12 @@ from django.utils import timezone
 from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
-    from second_brain.apps.jobs.models import Job
+    from second_brain.apps.compilation.models import BuildRun
 
 logger = logging.getLogger(__name__)
 
 
-def run_attempt(job: Job) -> None:
+def run_attempt(job: BuildRun) -> None:
     """Execute one claimed job and persist its terminal state.
 
     Expected failures retain their public reason; unexpected failures are logged
@@ -29,30 +29,30 @@ def run_attempt(job: Job) -> None:
 
     Parameters
     ----------
-    job: Job
+    job: BuildRun
         Job already claimed as running under the build worker lock.
 
     Returns
     -------
     None
     """
+    from second_brain.apps.compilation.models import BuildRun
     from second_brain.apps.compilation.services.build_snapshots import discard_snapshot
-    from second_brain.apps.jobs.models import Job
     from second_brain.apps.jobs.services import job_progress
     from second_brain.apps.jobs.services.job_execution import execute_job
     from second_brain.errors import SecondBrainError
 
     job_progress.bind_job(job.pk)
     result, error = {}, ""
-    terminal = Job.Status.FAILED
+    terminal = BuildRun.Status.FAILED
     try:
         result = to_jsonable_python(execute_job(job))
         if job_progress.stop_requested() or result.get("outcome") == "stopped":
-            terminal = Job.Status.CANCELLED
+            terminal = BuildRun.Status.CANCELLED
         elif result.get("outcome") == "failed":
             error = result.get("reason") or "The build failed. Review the backend logs."
         else:
-            terminal = Job.Status.SUCCEEDED
+            terminal = BuildRun.Status.SUCCEEDED
     except SecondBrainError as exc:
         error = exc.reason
     except Exception:
@@ -60,11 +60,11 @@ def run_attempt(job: Job) -> None:
         error = "The operation failed unexpectedly. Review backend logs before retrying."
     finally:
         if job_progress._shutdown:
-            terminal = Job.Status.INTERRUPTED
+            terminal = BuildRun.Status.INTERRUPTED
             error = (
                 "The backend stopped during this attempt. Review completed work before retrying."
             )
-        finished = Job.objects.filter(pk=job.pk, status=Job.Status.RUNNING).update(
+        finished = BuildRun.objects.filter(pk=job.pk, status=BuildRun.Status.RUNNING).update(
             status=terminal,
             result=result,
             error=error,
@@ -72,7 +72,7 @@ def run_attempt(job: Job) -> None:
         )
         if finished:
             transaction.on_commit(lambda: discard_snapshot(job.pk))
-        if terminal in {Job.Status.FAILED, Job.Status.INTERRUPTED}:
+        if terminal in {BuildRun.Status.FAILED, BuildRun.Status.INTERRUPTED}:
             logger.warning("Job %s (%s) %s: %s", job.pk, job.kind, terminal, error)
         else:
             logger.info("Job %s (%s) %s", job.pk, job.kind, terminal)

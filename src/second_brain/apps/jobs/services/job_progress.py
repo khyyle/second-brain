@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun
 
 _job_id = None
 _shutdown = False
@@ -123,7 +123,9 @@ def update_progress(
         current_activity=current_activity,
     )
     if _job_id is not None:
-        Job.objects.filter(pk=_job_id, status=Job.Status.RUNNING).update(progress=asdict(status))
+        BuildRun.objects.filter(pk=_job_id, status=BuildRun.Status.RUNNING).update(
+            progress=asdict(status)
+        )
 
 
 def finish_progress() -> None:
@@ -134,10 +136,10 @@ def finish_progress() -> None:
     None
     """
     if _job_id is not None:
-        job = Job.objects.filter(pk=_job_id).first()
+        job = BuildRun.objects.filter(pk=_job_id).first()
         if job is not None:
             progress = {**job.progress, "running": False}
-            Job.objects.filter(pk=_job_id).update(progress=progress)
+            BuildRun.objects.filter(pk=_job_id).update(progress=progress)
 
 
 def stop_requested() -> bool:
@@ -149,7 +151,7 @@ def stop_requested() -> bool:
         True if process shutdown or cancellation of the bound job was requested.
     """
     return _shutdown or (
-        _job_id is not None and Job.objects.filter(pk=_job_id, cancel_requested=True).exists()
+        _job_id is not None and BuildRun.objects.filter(pk=_job_id, cancel_requested=True).exists()
     )
 
 

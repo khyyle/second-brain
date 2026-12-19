@@ -4,12 +4,12 @@ from typing import Any
 
 from ninja import ModelSchema, Schema
 
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun
 
 
 class JobOut(ModelSchema):
     class Meta:
-        model = Job
+        model = BuildRun
         fields = [
             "id",
             "kind",

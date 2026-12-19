@@ -5,12 +5,12 @@ from uuid import uuid4
 
 from asgiref.sync import async_to_sync
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_curation import capture_curation_version
 from second_brain.apps.compilation.services.build_snapshots import discard_snapshot, snapshot_dir
 from second_brain.apps.compilation.services.clustering import preview as clustering
 from second_brain.apps.compilation.services.staging import find_new_sources
 from second_brain.apps.ingestion.services.triage.pipeline import worthwhile_sources
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.services.job_queue import enqueue_job
 from second_brain.apps.library.services.source_files import checked_path
 from second_brain.apps.preferences.services.agent_provider import model_selection
@@ -24,7 +24,7 @@ from second_brain.django_config.vault_storage import atomic_write, vault_lock
 from second_brain.file_hashing import hash_file
 
 
-def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = False) -> Job:
+def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = False) -> BuildRun:
     """
     Freeze eligible Markdown bytes, preferences, and reviewed grouping before enqueueing.
 
@@ -39,7 +39,7 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
 
     Returns
     -------
-    Job
+    BuildRun
         Durable queued attempt referencing its private input directory. New ingestion
         and preference edits cannot change these bytes or settings.
 

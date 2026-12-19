@@ -9,10 +9,10 @@ from urllib.parse import urlencode
 
 import pytest
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.ingestion.services.file_ingestion import process_next_file
 from second_brain.apps.ingestion.services.parsing import text_handler
 from second_brain.apps.ingestion.services.source_watching import SourceWatcher
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.library.models import Source
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
 from second_brain.errors import SecondBrainError
@@ -85,7 +85,7 @@ def test_retry_only_the_failed_file(api_client, config, tmp_path, monkeypatch, s
     assert (failed.status, failed.error) == ("complete", None)
     assert "Repaired" in (config.raw_dir / failed.raw_output).read_text()
     assert sorted(calls) == ["bad.md", "bad.md", "good.md"]
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
 
 
 def test_remove_active_and_waiting_files_and_submit_another_during_parse(

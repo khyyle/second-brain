@@ -76,9 +76,8 @@ def verify(app, **options):
     from second_brain.apps.library.models import Source, TriageDecision
     from second_brain.apps.library.schemas import SourceOut
     from second_brain.apps.ingestion.models import PageCache
-    from second_brain.apps.compilation.models import CompiledSource, DeferredSource
+    from second_brain.apps.compilation.models import BuildRun, CompiledSource, DeferredSource
     from second_brain.apps.wiki.models import DismissedDuplicate
-    from second_brain.apps.jobs.models import Job
     row = Source.objects.get(pk='/drop/notes.md')
     assert row.updated_at.isoformat() == '2026-10-23T12:34:56+00:00'
     assert SourceOut.from_orm(row).raw_output == 'documents/notes.md'
@@ -87,8 +86,8 @@ def verify(app, **options):
     assert CompiledSource.objects.get().raw_path == 'documents/notes.md'
     assert DeferredSource.objects.get().retryable is True
     assert DismissedDuplicate.objects.get(pk=('a', 'b')).stem_a == 'a'
-    Job.objects.get_or_create(kind='build', status='succeeded')
-    assert Job.objects.count() == 1
+    BuildRun.objects.get_or_create(kind='build', status='succeeded')
+    assert BuildRun.objects.count() == 1
     print('ADOPTION_OK')
 
 uvicorn.run = verify
@@ -122,3 +121,34 @@ main()
         assert len(token_file.read_text()) > 40
     finally:
         legacy.close()
+
+
+def test_migrate_keeps_captured_builds_and_previews(backend_env: dict[str, str]) -> None:
+    vault = Path(backend_env["SECOND_BRAIN_VAULT"])
+    vault.mkdir()
+    database = vault / "manifest.db"
+    # The previous table added progress last, unlike the new model's field order.
+    columns = (
+        "id, kind, status, payload, config_snapshot, result, error, cancel_requested, "
+        "created_at, started_at, finished_at, progress"
+    )
+    with sqlite3.connect(database) as db:
+        db.execute(f"CREATE TABLE jobs_job ({columns})")
+        for kind, status in [("build", "succeeded"), ("preview", "queued")]:
+            db.execute(
+                """INSERT INTO jobs_job VALUES (
+                    lower(hex(randomblob(16))), ?, ?, '{"sources":["a.md"]}', '{"model":"chosen"}',
+                    '{"sources_compiled":1}', '', 0, '2026-11-30 12:00:00',
+                    NULL, NULL, '{"cost_usd":0.25}'
+                )""",
+                (kind, status),
+            )
+        before = db.execute("SELECT * FROM jobs_job ORDER BY id").fetchall()
+
+    manage = Path(__file__).resolve().parents[4] / "manage.py"
+    subprocess.run(
+        [sys.executable, str(manage), "migrate"], env=backend_env, check=True, timeout=30
+    )
+    with sqlite3.connect(database) as db:
+        assert db.execute(f"SELECT {columns} FROM build_runs ORDER BY id").fetchall() == before
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='jobs_job'").fetchone()

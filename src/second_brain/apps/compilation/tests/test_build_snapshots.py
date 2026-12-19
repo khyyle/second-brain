@@ -7,8 +7,8 @@ from uuid import uuid4
 import pytest
 from django.db import transaction
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_requests import request_build
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.services import job_queue
 from second_brain.apps.jobs.worker import run_attempt
 from second_brain.pipeline_config import PipelineConfig
@@ -29,7 +29,7 @@ def test_cancel_preserves_inputs_until_the_attempt_is_terminal(config: PipelineC
     assert copy.read_text() == "source"
     run_attempt(running)
     job.refresh_from_db()
-    assert job.status == Job.Status.CANCELLED
+    assert job.status == BuildRun.Status.CANCELLED
     assert not copy.exists()
 
 
@@ -52,7 +52,7 @@ def test_worker_recovery_reclaims_only_abandoned_inputs(config: PipelineConfig) 
     assert job_queue.interrupt_queued_builds() == 1
     assert job_queue.recover_jobs() == 1
     abandoned.refresh_from_db()
-    assert abandoned.status == Job.Status.INTERRUPTED
+    assert abandoned.status == BuildRun.Status.INTERRUPTED
     assert not (jobs / str(abandoned.pk) / "raw").exists()
     assert not (jobs / str(expired.pk)).exists()
     assert not orphan.exists()
@@ -62,7 +62,7 @@ def test_worker_recovery_reclaims_only_abandoned_inputs(config: PipelineConfig) 
     assert (jobs / str(preview.pk) / "raw/a.md").read_text() == "source"
     run_attempt(job_queue.claim_next_job())
     preview.refresh_from_db()
-    assert preview.status == Job.Status.SUCCEEDED, preview.error
+    assert preview.status == BuildRun.Status.SUCCEEDED, preview.error
     assert not (jobs / str(preview.pk)).exists()
 
 
@@ -79,6 +79,6 @@ def test_cleanup_failure_keeps_outcome_and_retries_on_recovery(
         patch.setattr(shutil, "rmtree", busy)
         run_attempt(job_queue.claim_next_job())
     job.refresh_from_db()
-    assert job.status == Job.Status.SUCCEEDED and snapshot.exists()
+    assert job.status == BuildRun.Status.SUCCEEDED and snapshot.exists()
     assert job_queue.recover_jobs() == 0
     assert not snapshot.exists()

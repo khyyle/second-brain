@@ -5,7 +5,7 @@ from uuid import UUID
 from django.http import HttpRequest
 from ninja import Query, Router, Status
 
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.jobs.schemas import JobOut, JobPage, JobProgress
 from second_brain.apps.jobs.services import job_queue
 from second_brain.django_config.schemas import ErrorResponse
@@ -70,7 +70,7 @@ def get_job(request: HttpRequest, job_id: UUID) -> dict:
     "/jobs/{job_id}/cancel",
     response={200: JobOut, 400: ErrorResponse, 404: ErrorResponse, 409: ErrorResponse},
 )
-def cancel_job(request: HttpRequest, job_id: UUID) -> Job:
+def cancel_job(request: HttpRequest, job_id: UUID) -> BuildRun:
     """Cancel queued work or request a cooperative stop for a running attempt.
 
     Parameters
@@ -82,7 +82,7 @@ def cancel_job(request: HttpRequest, job_id: UUID) -> Job:
 
     Returns
     -------
-    Job
+    BuildRun
         Cancelled queued job, running job with cancellation requested, or unchanged terminal
         job.
     """
@@ -100,7 +100,7 @@ def cancel_job(request: HttpRequest, job_id: UUID) -> Job:
         503: ErrorResponse,
     },
 )
-def retry_job(request: HttpRequest, job_id: UUID) -> Status[Job]:
+def retry_job(request: HttpRequest, job_id: UUID) -> Status[BuildRun]:
     """Accept a fresh attempt, applying the same prerequisites as the original request.
 
     Parameters
@@ -112,7 +112,7 @@ def retry_job(request: HttpRequest, job_id: UUID) -> Status[Job]:
 
     Returns
     -------
-    Status[Job]
+    Status[BuildRun]
         HTTP 202 containing a new queued attempt.
     """
     return Status(202, job_queue.retry(job_id))

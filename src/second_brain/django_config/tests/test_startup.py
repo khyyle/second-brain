@@ -41,7 +41,7 @@ from django.db import connections
 sys.path.insert(0, {str(tmp_path)!r})
 django.setup()
 settings.MIGRATION_MODULES = {{
-    'library': 'startup_migrations', 'ingestion': None, 'compilation': None, 'wiki': None,
+    'library': 'startup_migrations', 'ingestion': None, 'wiki': None,
 }}
 
 def inspect_before_serving(app, **options):
@@ -94,14 +94,14 @@ from django.core.management import call_command
 from unittest.mock import patch
 
 django.setup()
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.django_config.server import main
 
 call_command('migrate', verbosity=0)
-build = Job.objects.create(kind='build', payload={'dry_run': False, 'sources': ['docs/a.md']})
-legacy = Job.objects.create(kind='build', payload={'sources': ['docs/b.md']})
-plan = Job.objects.create(kind='build', payload={'dry_run': True})
-preview = Job.objects.create(kind='preview')
+build = BuildRun.objects.create(kind='build', payload={'dry_run': False, 'sources': ['docs/a.md']})
+legacy = BuildRun.objects.create(kind='build', payload={'sources': ['docs/b.md']})
+plan = BuildRun.objects.create(kind='build', payload={'dry_run': True})
+preview = BuildRun.objects.create(kind='preview')
 
 def before_workers():
     for job in (build, legacy, plan, preview):

@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.ingestion.services.source_manifest import managed_imports
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.library.errors import SourceConflictError
 
 
@@ -21,7 +21,9 @@ def require_sources_idle(raw_paths: list[str]) -> None:
         if affected:
             raise SourceConflictError("This source is being parsed. Try again when it finishes.")
 
-    active = Job.objects.filter(kind__in=["build", "preview"], status__in=["queued", "running"])
+    active = BuildRun.objects.filter(
+        kind__in=["build", "preview"], status__in=["queued", "running"]
+    )
     if any(
         selected.intersection(p.get("sources", []))
         for p in active.values_list("payload", flat=True)

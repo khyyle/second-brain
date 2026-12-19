@@ -2,8 +2,8 @@
 
 import json
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_snapshots import snapshot_dir
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.outcomes import StageOutcome
 from second_brain.apps.jobs.services import job_progress
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
@@ -11,12 +11,12 @@ from second_brain.django_config.vault_storage import atomic_write, vault_lock
 from second_brain.file_hashing import hash_file
 
 
-def execute_job(job: Job) -> dict:
+def execute_job(job: BuildRun) -> dict:
     """Dispatch one claimed attempt and return serializable results.
 
     Parameters
     ----------
-    job: Job
+    job: BuildRun
         RUNNING attempt owned by the build worker. Credentials are read afresh from
         Keychain when compilation needs them and are never copied into the job.
 

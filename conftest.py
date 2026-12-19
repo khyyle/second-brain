@@ -104,10 +104,10 @@ def api_client(config, client, settings):
 @pytest.fixture
 def job_factory(transactional_db):
     """Create a build or grouping preview attempt."""
-    from second_brain.apps.jobs.models import Job
+    from second_brain.apps.compilation.models import BuildRun
 
     def create(*, kind="build", **fields):
-        return Job.objects.create(kind=kind, **fields)
+        return BuildRun.objects.create(kind=kind, **fields)
 
     return create
 

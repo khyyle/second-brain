@@ -3,6 +3,7 @@
 from django.http import HttpRequest
 from ninja import Router, Status
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.schemas import (
     BuildAction,
     BuildRequest,
@@ -10,7 +11,6 @@ from second_brain.apps.compilation.schemas import (
     GroupingPlan,
 )
 from second_brain.apps.compilation.services import build_log, build_requests
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.jobs.schemas import JobOut
 from second_brain.django_config.schemas import ErrorResponse
 
@@ -28,7 +28,7 @@ router = Router(tags=["Compilation"])
         503: ErrorResponse,
     },
 )
-def request_build(request: HttpRequest, payload: BuildRequest) -> Status[Job]:
+def request_build(request: HttpRequest, payload: BuildRequest) -> Status[BuildRun]:
     """Capture eligible sources and preferences, then queue a manual build.
 
     Parameters
@@ -40,7 +40,7 @@ def request_build(request: HttpRequest, payload: BuildRequest) -> Status[Job]:
 
     Returns
     -------
-    Status[Job]
+    Status[BuildRun]
         HTTP 202 containing the queued job with captured build inputs.
     """
     return Status(202, build_requests.request_build(**payload.model_dump()))
@@ -50,7 +50,7 @@ def request_build(request: HttpRequest, payload: BuildRequest) -> Status[Job]:
     "/grouping-plan/preview",
     response={202: JobOut, 400: ErrorResponse, 404: ErrorResponse, 409: ErrorResponse},
 )
-def preview_grouping(request: HttpRequest) -> Status[Job]:
+def preview_grouping(request: HttpRequest) -> Status[BuildRun]:
     """Queue an optional chat-grouping preview from the current eligible sources.
 
     Parameters
@@ -60,7 +60,7 @@ def preview_grouping(request: HttpRequest) -> Status[Job]:
 
     Returns
     -------
-    Status[Job]
+    Status[BuildRun]
         HTTP 202 containing the queued grouping-preview job.
     """
     return Status(202, build_requests.request_build(preview=True))

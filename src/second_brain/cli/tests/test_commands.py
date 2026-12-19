@@ -10,8 +10,7 @@ import pytest
 from click.testing import CliRunner
 from django.utils import timezone
 
-from second_brain.apps.compilation.models import CompiledSource, DeferredSource
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun, CompiledSource, DeferredSource
 from second_brain.apps.library.models import TriageDecision
 from second_brain.apps.wiki.services.git_history import commit_all
 from second_brain.cli import main
@@ -127,7 +126,7 @@ def test_recompile_restages_only_selected_versions(cli_backend, config):
     assert result.exit_code == 0, result.output
     assert list(CompiledSource.objects.values_list("raw_path", flat=True)) == relatives[2:]
     assert list(DeferredSource.objects.values_list("raw_path", flat=True)) == relatives[2:]
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
 
 
 def test_triage_set_moves_the_copy_and_records_the_decision(cli_backend, config):
@@ -153,7 +152,7 @@ def test_job_commands_submit_inspect_cancel_and_retry(cli_backend):
     submitted = cli_backend.invoke("compile", "--dry-run", "--json")
     assert submitted.exit_code == 0, submitted.output
     job_id = json.loads(submitted.output)["id"]
-    assert Job.objects.get(pk=job_id).payload["dry_run"] is True
+    assert BuildRun.objects.get(pk=job_id).payload["dry_run"] is True
 
     shown = cli_backend.invoke("jobs", "show", job_id, "--json")
     assert json.loads(shown.output)["job"]["status"] == "queued"
@@ -236,7 +235,7 @@ def test_wiki_rollback_yes_restores_the_previous_checkpoint(cli_backend, config)
 def test_preview_submits_a_job_without_building(cli_backend):
     result = cli_backend.invoke("preview-clusters", "--json")
     assert result.exit_code == 0, result.output
-    job = Job.objects.get(pk=json.loads(result.output)["id"])
+    job = BuildRun.objects.get(pk=json.loads(result.output)["id"])
     assert job.kind == "preview"
     assert job.status == "queued"
 

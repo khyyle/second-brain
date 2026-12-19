@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 from uuid import UUID
 
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.django_config.paths import get_vault_paths
 from second_brain.django_config.vault_storage import vault_lock
 
@@ -52,7 +52,9 @@ def prune_snapshots() -> None:
         # Capture creates the directory before the job row. Take the same lock while
         # identifying abandoned copies, then release it before deleting any files.
         with vault_lock("raw-sources"):
-            active = Job.objects.filter(status__in=[Job.Status.QUEUED, Job.Status.RUNNING])
+            active = BuildRun.objects.filter(
+                status__in=[BuildRun.Status.QUEUED, BuildRun.Status.RUNNING]
+            )
             live = {str(pk) for pk in active.values_list("pk", flat=True)}
             unused = [path.name for path in jobs.iterdir() if path.name not in live]
     except OSError as exc:
