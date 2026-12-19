@@ -92,28 +92,23 @@ class CompilationConfig(BaseModel):
     Fields:
     -------
     provider: str, default=""
-        Pi catalog ID of the provider chosen in Settings, or empty until one is. It is
-        one URL path segment.
+        Provider ID from the Pi catalog, or empty if unset. A nonempty ID
+        fits in one URL path segment.
     model: str, default=""
-        That provider's ID for the model chosen on the Build tab, or empty until one
-        is chosen. Neither ID is checked against a catalog here: the provider's
-        offering can change after the choice is saved.
+        Model ID for that provider, or empty if unset. This configuration
+        does not check either ID against the current catalog.
     max_tokens_per_page: int, default=4000
         Soft target for the length of a generated wiki page.
     max_iterations: int, default=100
-        Runaway guard on agent tool-use turns per source, not a work
-        budget. Sized so real work never hits it (a paper against a mature
-        wiki runs 20+ turns); spend is governed by the cost cap and the
-        user can stop a build at any time.
+        Base limit on model turns per conversation. Large source groups
+        can raise this limit.
     max_cost_per_build_usd: float, default=0.0
-        Ceiling on estimated spend for a whole build. Once cumulative cost
-        crosses it the build stops; finished pages are kept, the
-        interrupted source's partial work is rolled back, and everything
-        unfinished stays staged for the next run. 0 disables it.
+        Spending limit for a build, checked between turns when the cumulative
+        cost is known. A single turn can exceed the limit. Zero disables the cap.
     explore_tools: bool, default=True
         When True, the compilation agent also gets read-only wiki exploration
         tools (keyword/semantic search and graph traversal) for finding existing
-        pages to link or update. Set False to reduce build cost.
+        pages to link or update.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -131,17 +126,16 @@ _CLUSTERING_ALGORITHMS = ("threshold", "hdbscan")
 
 class ClusteringConfig(BaseModel):
     """
-    Group related sources so one topic compiles in a single agent run.
+    Settings for grouping related sources by similarity.
 
-    Clustering collapses redundancy (many chats on one topic become one
-    page) and amortizes per-run agent overhead. ``threshold`` groups by
-    connected components of a cosine-similarity graph; ``hdbscan`` clusters
-    by density and isolates sparse sources as singletons.
+    ``threshold`` groups connected components of a cosine-similarity graph.
+    ``hdbscan`` groups by density and isolates sparse sources as singletons.
 
     Fields:
     -------
     enabled: bool, default=False
-        Master switch. When False, each source compiles in its own run.
+        Whether to group sources automatically. When disabled, new plans
+        use one group per source. A saved grouping can still apply to a build.
     algorithm: str, default="threshold"
         Clusterer implementation; one of ``threshold`` or ``hdbscan``.
     threshold: float, default=0.82
@@ -149,15 +143,12 @@ class ClusteringConfig(BaseModel):
     hdbscan_min_cluster_size: int, default=2
         Smallest grouping the hdbscan clusterer treats as a cluster.
     max_sources_per_run: int, default=5
-        Cap on sources handed to a single agent run; larger clusters are
-        split into batches so one run stays a bounded, coherent unit.
+        Maximum sources per agent conversation. Larger groups are split into batches.
     signature_chars: int, default=8000
         How much of each source's opening to embed as its topical
         fingerprint for clustering.
     sources: tuple[str, ...], default=("chatgpt",)
-        Which source lanes are clustered. Lanes outside this list compile
-        one source per run, since deliberately dropped material is already
-        curated and carries little redundancy.
+        Lanes eligible for automatic grouping. Other sources form groups of one.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -186,12 +177,13 @@ _TRIAGE_PROFILES = ("balanced", "technical", "skip_heavy", "project_heavy", "len
 
 class TriageConfig(BaseModel):
     """
-    Cheap local-model triage that filters sources before Claude compilation.
+    Settings for automatic source classification with a local model.
 
     Fields:
     -------
     enabled: bool, default=True
-        Master switch for the triage stage.
+        Whether to classify undecided sources automatically. Disabling it
+        preserves existing verdicts.
     min_word_count: int, default=300
         Free heuristic floor; shorter sources are skipped without a model call.
     worthwhile_threshold: float, default=0.6
@@ -200,8 +192,7 @@ class TriageConfig(BaseModel):
         Triage personality; one of the names in
         second_brain/apps/ingestion/services/triage/prompts.py.
     sources: tuple[str, ...], default=("chatgpt",)
-        Which source folders are model-triaged. Others pass through as
-        worthwhile (dropping them is the curation).
+        Source lanes eligible for automatic classification.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -233,10 +224,10 @@ class Preferences(BaseModel):
 
 
 class PipelineConfig(Preferences):
-    """Internal pipeline context: a preference snapshot plus startup-owned paths.
+    """A snapshot of preferences with paths to the vault and optional input snapshot.
 
-    Constructed by the backend, never accepted as a request or saved as settings.
-    Algorithms receive it explicitly so edits cannot change a running job.
+    ``raw_input_dir`` overrides the vault's raw directory for source reads
+    and is excluded from serialized settings.
     """
 
     data_dir: Path

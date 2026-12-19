@@ -1,7 +1,6 @@
 """Holding folder under raw/ for skipped sources.
 
-Skipped chats stay here so they can be restored until a fully successful
-build finalizes the curation and clears the folder.
+Skipped chats remain recoverable until the holding folder is purged.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ SKIPPED_DIRNAME = ".skipped"
 
 
 def unconfirmed_skips(raw_dir: Path) -> list[str]:
-    """Find chats moved into holding before a crash rolled back their skip verdict."""
+    """List chats in the holding folder that have no recorded skip verdict."""
     # Standalone wiki tools import SKIPPED_DIRNAME before Django is initialized.
     from second_brain.apps.library.models import TriageDecision
 

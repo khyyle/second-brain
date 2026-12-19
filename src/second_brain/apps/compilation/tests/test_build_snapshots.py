@@ -7,10 +7,10 @@ from uuid import uuid4
 import pytest
 from django.db import transaction
 
+from second_brain.apps.compilation.models import BuildRun
+from second_brain.apps.compilation.services import build_runs
 from second_brain.apps.compilation.services.build_requests import request_build
-from second_brain.apps.jobs.models import Job
-from second_brain.apps.jobs.services import job_queue
-from second_brain.apps.jobs.worker import run_attempt
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.pipeline_config import PipelineConfig
 
 
@@ -19,17 +19,17 @@ def test_cancel_preserves_inputs_until_the_attempt_is_terminal(config: PipelineC
     job = request_build(dry_run=True)
     copy = config.data_dir / ".backend/jobs" / str(job.pk) / "raw/a.md"
     with transaction.atomic():
-        job_queue.cancel(job.pk)
+        build_runs.cancel(job.pk)
         transaction.set_rollback(True)
     assert copy.read_text() == "source"
 
-    running = job_queue.claim_next_job()
+    running = build_runs.claim_next_run()
     assert running is not None
-    job_queue.cancel(running.pk)
+    build_runs.cancel(running.pk)
     assert copy.read_text() == "source"
     run_attempt(running)
     job.refresh_from_db()
-    assert job.status == Job.Status.CANCELLED
+    assert job.status == BuildRun.Status.CANCELLED
     assert not copy.exists()
 
 
@@ -38,7 +38,7 @@ def test_worker_recovery_reclaims_only_abandoned_inputs(config: PipelineConfig) 
     (config.raw_dir / "a.md").write_text("source")
     jobs = config.data_dir / ".backend/jobs"
     abandoned = request_build(dry_run=True)
-    assert job_queue.claim_next_job() == abandoned
+    assert build_runs.claim_next_run() == abandoned
     expired = request_build()
     preview = request_build(preview=True)
     orphan = jobs / str(uuid4()) / "raw"
@@ -49,10 +49,10 @@ def test_worker_recovery_reclaims_only_abandoned_inputs(config: PipelineConfig) 
     (jobs / "other").mkdir()
     (jobs / str(uuid4())).symlink_to(config.data_dir, target_is_directory=True)
 
-    assert job_queue.interrupt_queued_builds() == 1
-    assert job_queue.recover_jobs() == 1
+    assert build_runs.interrupt_queued_builds() == 1
+    assert build_runs.recover_runs() == 1
     abandoned.refresh_from_db()
-    assert abandoned.status == Job.Status.INTERRUPTED
+    assert abandoned.status == BuildRun.Status.INTERRUPTED
     assert not (jobs / str(abandoned.pk) / "raw").exists()
     assert not (jobs / str(expired.pk)).exists()
     assert not orphan.exists()
@@ -60,9 +60,9 @@ def test_worker_recovery_reclaims_only_abandoned_inputs(config: PipelineConfig) 
     assert (jobs / "other").is_dir()
     assert (config.raw_dir / "a.md").read_text() == "source"
     assert (jobs / str(preview.pk) / "raw/a.md").read_text() == "source"
-    run_attempt(job_queue.claim_next_job())
+    run_attempt(build_runs.claim_next_run())
     preview.refresh_from_db()
-    assert preview.status == Job.Status.SUCCEEDED, preview.error
+    assert preview.status == BuildRun.Status.SUCCEEDED, preview.error
     assert not (jobs / str(preview.pk)).exists()
 
 
@@ -77,8 +77,8 @@ def test_cleanup_failure_keeps_outcome_and_retries_on_recovery(
 
     with monkeypatch.context() as patch:
         patch.setattr(shutil, "rmtree", busy)
-        run_attempt(job_queue.claim_next_job())
+        run_attempt(build_runs.claim_next_run())
     job.refresh_from_db()
-    assert job.status == Job.Status.SUCCEEDED and snapshot.exists()
-    assert job_queue.recover_jobs() == 0
+    assert job.status == BuildRun.Status.SUCCEEDED and snapshot.exists()
+    assert build_runs.recover_runs() == 0
     assert not snapshot.exists()

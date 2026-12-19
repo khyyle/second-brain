@@ -163,7 +163,10 @@ function modelsForSavedLogin(provider, entry) {
   });
 }
 
-/** The login's models with the facts a build needs. Prices are US dollars per million tokens. */
+/**
+ * List model IDs, names and context windows for the saved login, or return an empty list
+ * without a login. Prices are US dollars per million tokens, or null when unknown.
+ */
 async function listModels(provider, entry) {
   // Listing checks the login but sends nothing, so it never refreshes a token.
   const available = await modelsForSavedLogin(provider, entry)?.getAvailable(provider.id) ?? [];
@@ -200,8 +203,8 @@ const finalStopReasons = {
 };
 
 /**
- * Whether Python may act on a reply: a finished answer, or tool calls from a tool-use turn.
- * closedCalls holds the content positions of the tool calls whose arguments arrived in full.
+ * Check for a final provider response with either a finished answer or complete tool calls.
+ * closedCalls contains the positions of tool calls whose arguments arrived in full.
  */
 function isComplete(reply, closedCalls) {
   if (reply.errorMessage || !finalStopReasons[reply.api]?.includes(reply.rawStopReason)) return false;
@@ -213,11 +216,11 @@ function isComplete(reply, closedCalls) {
 /**
  * Send one turn of a build conversation to the chosen model on the saved login.
  *
- * Stdin is one Pi context ({ systemPrompt, tools, messages }). The result's outcome is
- * 'stop' or 'toolUse' with the assistant message to append for the next turn, or the
- * reason there is no usable reply: not_connected, model_unavailable, too_large,
- * incomplete or error. Provider error text stays here; it can quote the request.
- * cost_usd is null when the turn's cost is unknown.
+ * Read one Pi context ({ systemPrompt, tools, messages }) from the input stream.
+ * Return the assistant message for 'stop' or 'toolUse'. Otherwise the outcome is
+ * not_connected, model_unavailable, too_large, incomplete or error. The result omits
+ * provider errors and diagnostics because they can quote the request.
+ * For submitted turns, cost_usd is null when the cost is unknown.
  */
 async function buildTurn(provider, { entry, input, modelId }) {
   let context;
@@ -281,7 +284,7 @@ async function connectProvider(provider, { entry, input, send, getDeviceId, auth
   entry.setPassword(JSON.stringify(credential));
 }
 
-/** Dispatch argv once at startup. Only connectProvider keeps the process open for replies. */
+/** Run a provider command and send its result. Login can also exchange prompts and answers. */
 export async function runCommand(command, provider, options) {
   switch (command) {
     case 'connection-status': {

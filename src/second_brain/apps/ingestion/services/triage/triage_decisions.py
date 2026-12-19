@@ -43,7 +43,7 @@ class TriageStore:
         )
 
     def is_decided(self, raw_path: str) -> bool:
-        """Check one chat again before classifying or committing its result."""
+        """Return whether the raw path has a recorded triage verdict."""
         return TriageDecision.objects.filter(pk=raw_path).exists()
 
     def get_decisions(self) -> dict[str, str]:

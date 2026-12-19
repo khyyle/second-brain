@@ -8,13 +8,13 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_requests import request_build
+from second_brain.apps.compilation.services.build_runs import claim_next_run
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL
 from second_brain.apps.inference.services.worker_client import EmbeddingRole
 from second_brain.apps.inference.services.worker_status import WorkerStatus, write_worker_status
-from second_brain.apps.jobs.models import Job
-from second_brain.apps.jobs.services.job_queue import claim_next_job
-from second_brain.apps.jobs.worker import run_attempt
 from second_brain.apps.wiki.services import index_watching
 from second_brain.apps.wiki.services.index_watching import WikiIndexWatcher
 from second_brain.apps.wiki.services.search_index import SearchIndex
@@ -48,7 +48,7 @@ def test_offline_edits_deletions_and_missing_db(config: PipelineConfig) -> None:
     watcher.scan(config)
     watcher.scan(config)
     assert SearchIndex(config.search_db_path).list_pages() == []
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
 
 
 def test_wiki_writer_cannot_publish_half_a_page_to_search(config: PipelineConfig) -> None:
@@ -103,11 +103,11 @@ def test_build_does_not_wait_on_background_inference(
         with vault_lock("wiki", blocking=False):
             pass  # Inference owns neither the worker thread nor the wiki writer lock.
         build = request_build(dry_run=True)
-        claimed = claim_next_job()
+        claimed = claim_next_run()
         assert claimed is not None
         run_attempt(claimed)
         build.refresh_from_db()
-        assert build.status == Job.Status.SUCCEEDED, build.error
+        assert build.status == BuildRun.Status.SUCCEEDED, build.error
     finally:
         release.set()
         assert watcher._embed_thread is not None

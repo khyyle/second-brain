@@ -10,13 +10,13 @@ import pytest
 from django.test import Client
 from numpy.typing import NDArray
 
+from second_brain.apps.compilation.models import BuildRun
+from second_brain.apps.compilation.services import build_runs
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL, ModelPurpose
 from second_brain.apps.inference.errors import InferenceServerOfflineError
 from second_brain.apps.inference.services.worker_client import EmbeddingRole
 from second_brain.apps.ingestion.services.file_ingestion import process_next_file
-from second_brain.apps.jobs.models import Job
-from second_brain.apps.jobs.services import job_progress, job_queue
-from second_brain.apps.jobs.worker import run_attempt
 from second_brain.apps.library.models import Source
 from second_brain.apps.preferences.services.user_settings import get_preferences
 from second_brain.apps.wiki.services.index_watching import WikiIndexWatcher
@@ -102,7 +102,7 @@ def test_import_is_queued_then_worker_owns_parsing(api_client, config, tmp_path)
     response = send(api_client, "post", "/imports", {"paths": [str(original)]})
     assert response.status_code == 202, response.content
     assert not list(config.raw_dir.rglob("*.md"))
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
     assert process_next_file(config)
     assert Source.objects.get().status == "complete"
     assert original.exists()
@@ -141,10 +141,10 @@ def test_build_does_not_wait_for_or_pick_up_inflight_imports(api_client, config,
 
     response = send(api_client, "post", "/builds", {"dry_run": True})
     assert response.status_code == 202
-    job = Job.objects.get(pk=response.json()["id"])
+    job = BuildRun.objects.get(pk=response.json()["id"])
     assert process_next_file(config)
     assert (ready.parent / "later.md").is_file()
-    run_attempt(job_queue.claim_next_job())
+    run_attempt(build_runs.claim_next_run())
     job.refresh_from_db()
     assert job.result["planned_sources"] == ["documents/ready.md"]
 
@@ -155,38 +155,18 @@ def test_build_captures_bytes_and_preferences_before_worker_runs(api_client, con
     source.write_text("version one")
     response = send(api_client, "post", "/builds", {"dry_run": True})
     assert response.status_code == 202, response.content
-    job = Job.objects.get(pk=response.json()["id"])
+    job = BuildRun.objects.get(pk=response.json()["id"])
     captured = config.data_dir / ".backend" / "jobs" / str(job.pk) / "raw" / "documents/a.md"
     source.write_text("version two")
     send(api_client, "patch", "/settings", {"compilation": {"max_iterations": 7}})
     assert captured.read_text() == "version one"
     assert job.config_snapshot["compilation"]["max_iterations"] == 100
     assert "data_dir" not in job.config_snapshot
-    run_attempt(job_queue.claim_next_job())
+    run_attempt(build_runs.claim_next_run())
     job.refresh_from_db()
     assert job.status == "succeeded", job.error
     assert not captured.exists()
     assert source.read_text() == "version two"
-
-
-def test_queued_cancellation_and_retry_create_distinct_attempts(api_client, config):
-    source = config.raw_dir / "documents/a.md"
-    source.parent.mkdir()
-    source.write_text("original")
-    snapshots = config.data_dir / ".backend/jobs"
-    response = send(api_client, "post", "/builds", {"dry_run": True})
-    first_id = response.json()["id"]
-    assert (snapshots / first_id / "raw/documents/a.md").read_text() == "original"
-    assert send(api_client, "post", f"/jobs/{first_id}/cancel", {}).json()["status"] == "cancelled"
-    assert not (snapshots / first_id).exists()
-    source.write_text("revised")
-    assert job_queue.claim_next_job() is None
-    retried = send(api_client, "post", f"/jobs/{first_id}/retry", {})
-    assert retried.status_code == 202, retried.content
-    assert retried.json()["id"] != first_id
-    assert retried.json()["status"] == "queued"
-    assert (snapshots / retried.json()["id"] / "raw/documents/a.md").read_text() == "revised"
-    assert Job.objects.get(pk=first_id).status == "cancelled"
 
 
 def _scan_until(
@@ -231,7 +211,7 @@ def test_index_resumes_unfinished_vectors_after_model_outage(
     _scan_until(restarted, config, lambda: not index.has_pending_embeddings())
     assert requested[2:] == [requested[1]]
     assert not SearchIndex(config.search_db_path).has_pending_embeddings()
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
 
 
 @pytest.mark.parametrize("ready_at_restart", [False, True], ids=["offline", "already-ready"])
@@ -255,7 +235,7 @@ def test_restart_rebuilds_deleted_index_after_offline_failure(
         )
 
     scan_and_work(WikiIndexWatcher())
-    assert not Job.objects.exists()
+    assert not BuildRun.objects.exists()
     assert search_pages("beekeeping")
     config.search_db_path.unlink()
 
@@ -268,43 +248,16 @@ def test_restart_rebuilds_deleted_index_after_offline_failure(
     if not ready_at_restart:
         restarted = WikiIndexWatcher()
         scan_and_work(restarted)
-        assert not Job.objects.exists()
+        assert not BuildRun.objects.exists()
         start_embeddings()
         scan_and_work(restarted)
 
     index = SearchIndex(config.search_db_path)
     _scan_until(restarted, config, lambda: not index.has_pending_embeddings())
     assert [hit.stem for hit in index.semantic_search("hives")] == ["note"]
-    attempts = Job.objects.count()
+    attempts = BuildRun.objects.count()
     scan_and_work(restarted)
-    assert Job.objects.count() == attempts
-
-
-def test_recovery_interrupts_only_abandoned_running_jobs(api_client, job_factory):
-    running = job_factory(kind="build", status="running")
-    queued = job_factory(kind="preview")
-    assert job_queue.recover_jobs() == 1
-    running.refresh_from_db()
-    queued.refresh_from_db()
-    assert (running.status, queued.status) == ("interrupted", "queued")
-
-
-def test_progress_and_cancellation_are_attempt_scoped(api_client, job_factory):
-    first = job_factory(kind="build", status="running")
-    second = job_factory(kind="preview", status="queued")
-    try:
-        job_progress.bind_job(first.pk)
-        job_progress.update_progress(
-            phase="compile", current=1, total=4, started_at=job_progress.now_iso()
-        )
-        job_queue.cancel(second.pk)
-        assert not job_progress.stop_requested()
-        job_queue.cancel(first.pk)
-        assert job_progress.stop_requested()
-        second.refresh_from_db()
-        assert second.progress == {}
-    finally:
-        job_progress.bind_job(None)
+    assert BuildRun.objects.count() == attempts
 
 
 def test_wiki_read_domain_edit_search_and_history(api_client, config):
@@ -324,25 +277,6 @@ def test_missing_job_and_unsafe_wiki_path_are_public_errors(api_client):
     assert api_client.get("/v1/wiki/content", {"path": "../../config.yaml"}).status_code == 400
 
 
-def test_grouping_preview_without_clustering_needs_no_model(api_client, config):
-    source = config.raw_dir / "documents" / "a.md"
-    source.parent.mkdir(parents=True)
-    source.write_text("A source")
-    response = send(api_client, "post", "/grouping-plan/preview", {})
-    assert response.status_code == 202
-    run_attempt(job_queue.claim_next_job())
-    job = Job.objects.get(pk=response.json()["id"])
-    assert job.status == "succeeded", job.error
-    plan = api_client.get("/v1/grouping-plan").json()
-    assert plan["source_count"] == 1
-    assert (
-        send(
-            api_client, "put", "/grouping-plan/overrides", {"split_groups": ["unknown"]}
-        ).status_code
-        == 400
-    )
-
-
 def test_source_edit_cannot_invalidate_an_active_build(api_client, config):
     path = config.raw_dir / "documents/a.md"
     path.parent.mkdir(parents=True)
@@ -359,20 +293,6 @@ def test_wiki_edit_rejects_a_concurrent_writer(api_client, config):
     with vault_lock("wiki"):
         response = send(api_client, "post", "/domains/rename", {"old": "a", "new": "b"})
     assert response.status_code == 409
-
-
-def test_worker_retains_counts_and_marks_failed_results(api_client, monkeypatch):
-    monkeypatch.setattr(
-        "second_brain.apps.jobs.services.job_execution.execute_job",
-        lambda _: {"outcome": "failed", "reason": "Provider unavailable", "completed": 1},
-    )
-    job_queue.enqueue_job("build", {})
-    job = job_queue.claim_next_job()
-    run_attempt(job)
-    job.refresh_from_db()
-    assert job.status == "failed"
-    assert job.result["completed"] == 1
-    assert job.error == "Provider unavailable"
 
 
 def test_build_worker_commits_captured_version_and_leaves_newer_version_staged(
@@ -399,8 +319,8 @@ def test_build_worker_commits_captured_version_and_leaves_newer_version_staged(
         return RunResult(0.01, RunOutcome.COMPLETED)
 
     monkeypatch.setattr("second_brain.apps.compilation.services.compiler.run_agent", agent)
-    run_attempt(job_queue.claim_next_job())
-    job = Job.objects.get(pk=response.json()["id"])
+    run_attempt(build_runs.claim_next_run())
+    job = BuildRun.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
     assert job.result["outcome"] == "ok"
     assert observed == ["captured version"]

@@ -1,9 +1,4 @@
-"""Source clustering for the compilation step.
-
-Groups related raw sources so the compiler synthesizes one topic in a
-single agent run rather than one run per conversation. The grouping
-algorithm is selected by configuration.
-"""
+"""Group related sources using the configured clustering algorithm."""
 
 from __future__ import annotations
 

@@ -5,13 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from second_brain.apps.compilation.services.clustering import get_clusterer
-from second_brain.apps.compilation.services.clustering.sources import cluster_scoped_sources
+from second_brain.apps.compilation.services.clustering.planning import group_sources
+from second_brain.apps.compilation.services.clustering.sources import ProgressCallback
+from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.preferences.services.agent_provider.model_selection import ModelPrice
+from second_brain.apps.preferences.services.user_settings import get_pipeline_config
+from second_brain.django_config.errors import ServiceError
+from second_brain.django_config.paths import get_vault_paths
+from second_brain.django_config.vault_storage import atomic_write, vault_lock
 from second_brain.pipeline_config import PipelineConfig
 
 logger = logging.getLogger(__name__)
@@ -38,8 +42,7 @@ def _group_id(member_rels: list[str]) -> str:
     Returns
     -------
     str
-        A short hex digest, identical across previews when membership is
-        unchanged so user overrides keyed on it survive a re-preview.
+        A short hex digest that stays the same when only the order changes.
     """
     joined = "\n".join(sorted(member_rels))
     return hashlib.sha1(joined.encode("utf-8")).hexdigest()[:12]
@@ -125,44 +128,19 @@ def with_estimates(plan: dict, price: ModelPrice | None) -> dict:
     return {**plan, "groups": groups, "estimated_cost_usd": total}
 
 
-def _staged_sources(config: PipelineConfig) -> list[str]:
-    """Return the raw paths the build would compile: new and worthwhile.
-
-    Parameters
-    ----------
-    config: PipelineConfig
-        Application configuration.
-
-    Returns
-    -------
-    list[str]
-        Sorted relative raw paths staged for compilation.
-    """
-    from second_brain.apps.compilation.services.staging import find_new_sources
-    from second_brain.apps.ingestion.services.triage.pipeline import worthwhile_sources
-
-    new_sources = find_new_sources(config)
-    if config.triage.enabled:
-        new_sources = worthwhile_sources(config, new_sources)
-    return new_sources
-
-
 def build_preview(
-    config: PipelineConfig,
-    progress: Callable[[int, int], None] | None = None,
-    *,
-    sources: list[str] | None = None,
+    config: PipelineConfig, sources: list[str], progress: ProgressCallback | None = None
 ) -> dict:
-    """Cluster the staged sources and return a preview artifact dict.
+    """Group the captured sources for review.
 
     Parameters
     ----------
     config: PipelineConfig
         Vault paths and clustering settings.
-    progress: Callable[[int, int], None] | None
+    sources: list[str]
+        Paths relative to the input snapshot.
+    progress: ProgressCallback | None
         Called with `(done, total)` as sources are embedded.
-    sources: list[str] | None
-        Explicit raw-relative source paths, or None to discover eligible sources.
 
     Returns
     -------
@@ -170,19 +148,7 @@ def build_preview(
         The preview artifact: metadata plus a list of group descriptors,
         each with a stable id, representative title, and members.
     """
-    staged = _staged_sources(config) if sources is None else sources
-    if config.clustering.enabled:
-        clusters = cluster_scoped_sources(
-            staged,
-            config.raw_dir,
-            get_clusterer(config.clustering),
-            config.clustering.sources,
-            signature_chars=config.clustering.signature_chars,
-            progress=progress,
-        )
-
-    else:
-        clusters = [[source] for source in staged]
+    clusters = group_sources(config, sources, progress)
 
     groups: list[dict] = []
     for members in clusters:
@@ -201,14 +167,36 @@ def build_preview(
         "generated_at": datetime.now(UTC).isoformat(),
         "algorithm": config.clustering.algorithm,
         "enabled": config.clustering.enabled,
-        "source_count": len(staged),
+        "source_count": len(sources),
         "group_count": len(groups),
         "groups": groups,
     }
 
 
+def run_preview(config: PipelineConfig, sources: list[str]) -> dict[str, int]:
+    """Group the captured inputs, then replace the preview and clear its overrides.
+
+    A stop request detected after grouping leaves both files untouched.
+    """
+    from second_brain.apps.compilation.services import build_progress
+
+    started = build_progress.now_iso()
+
+    def progress(done: int, total: int) -> None:
+        build_progress.update_progress(
+            phase="grouping", current=done, total=total, started_at=started
+        )
+
+    artifact = build_preview(config, sources, progress)
+    if not build_progress.stop_requested():
+        with vault_lock("grouping"):
+            atomic_write(config.data_dir / CLUSTERS_FILENAME, json.dumps(artifact))
+            (config.data_dir / OVERRIDES_FILENAME).unlink(missing_ok=True)
+    return {"source_count": artifact["source_count"], "group_count": artifact["group_count"]}
+
+
 def load_preview(data_dir: Path) -> dict | None:
-    """Return the written preview artifact, or None if absent or invalid.
+    """Read the saved preview as JSON without validating its structure.
 
     Parameters
     ----------
@@ -246,6 +234,60 @@ def _load_overrides(data_dir: Path) -> dict:
     }
 
 
+def get_grouping() -> dict | None:
+    """Return the last preview and its current user corrections, or None.
+
+    Returns
+    -------
+    dict | None
+        Saved grouping preview with current overrides and what it would cost to build
+        with the current model, or None if the preview file is missing, unreadable
+        or contains invalid JSON.
+    """
+    root = get_vault_paths().data_dir
+    with vault_lock("grouping"):
+        plan = load_preview(root)
+        if plan is None:
+            return None
+        overrides = _load_overrides(root)
+    compilation = get_pipeline_config().compilation
+    model = model_selection.model_for_estimates(compilation.provider, compilation.model)
+    return {**with_estimates(plan, model and model.price), "overrides": overrides}
+
+
+def update_grouping(overrides: dict) -> dict:
+    """Validate member/group IDs against the current preview and atomically save corrections.
+
+    Parameters
+    ----------
+    overrides: dict
+        Excluded source paths and split-group IDs under the excluded and split_groups keys.
+        All members and IDs must belong to the saved preview.
+
+    Returns
+    -------
+    dict
+        The validated overrides written to disk.
+    """
+    root = get_vault_paths().data_dir
+    with vault_lock("grouping"):
+        plan = load_preview(root)
+        if plan is None:
+            raise ServiceError("Create a grouping preview first.")
+        if not set(overrides["excluded"]) <= preview_members(plan):
+            raise ServiceError("An excluded source is not part of this preview.")
+        if not set(overrides["split_groups"]) <= {group["id"] for group in plan["groups"]}:
+            raise ServiceError("A split group is not part of this preview.")
+        atomic_write(root / OVERRIDES_FILENAME, json.dumps(overrides))
+    return overrides
+
+
+def clear_grouping() -> None:
+    """Discard the preview and corrections without changing source eligibility."""
+    with vault_lock("grouping"):
+        clear_preview(get_vault_paths().data_dir)
+
+
 def apply_overrides(groups: list[dict], overrides: dict) -> list[list[str]]:
     """Resolve preview groups and user corrections into logical work units.
 
@@ -262,7 +304,7 @@ def apply_overrides(groups: list[dict], overrides: dict) -> list[list[str]]:
     Returns
     -------
     list[list[str]]
-        Member-path groups to hand to the compiler, one per work unit.
+        Groups of source paths after applying exclusions and splits.
     """
     excluded = set(overrides.get("excluded", []))
     split = set(overrides.get("split_groups", []))
@@ -354,7 +396,7 @@ def reconcile_work_units(data_dir: Path, staged: list[str]) -> list[list[str]] |
 
 
 def clear_preview(data_dir: Path) -> None:
-    """Remove the preview artifact and overrides once a build consumes them.
+    """Delete the saved preview and its overrides, ignoring missing files.
 
     Parameters
     ----------

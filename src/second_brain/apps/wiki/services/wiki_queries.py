@@ -127,9 +127,9 @@ def wiki_health() -> dict:
 
 
 def refresh_index(config: PipelineConfig) -> None:
-    """Publish current keyword and link data before a wiki writer releases its lock.
+    """Sync the keyword and link indexes with the wiki on disk.
 
-    Changed pages remain pending in search.db for the background embedder.
+    New and changed pages remain pending for embedding in search.db.
 
     Parameters
     ----------

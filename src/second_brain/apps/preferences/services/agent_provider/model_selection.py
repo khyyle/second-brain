@@ -105,14 +105,14 @@ async def list_models(provider_id: str) -> list[ModelChoice]:
 
 
 async def chosen_model(provider_id: str, model_id: str) -> ModelChoice:
-    """Find the model chosen on the Build tab among those the saved login offers.
+    """Look up a model in the catalog available to the saved login.
 
     Parameters
     ----------
     provider_id : str
-        Provider ID saved in Settings.
+        Pi catalog ID of the provider.
     model_id : str
-        Model ID saved on the Build tab, or empty if none is chosen yet.
+        Model ID to look up for that provider.
 
     Returns
     -------
@@ -122,8 +122,7 @@ async def chosen_model(provider_id: str, model_id: str) -> ModelChoice:
     Raises
     ------
     ConflictError
-        No login is saved for the provider, or the login does not offer the model.
-        The reason says which screen fixes it.
+        The provider is missing, no login is saved or the model is unavailable.
     DependencyError
         The helper could not start or read the saved login.
     """
@@ -147,26 +146,25 @@ async def _offered_model(provider_id: str, model_id: str) -> ModelChoice | None:
 
 
 def model_for_estimates(provider_id: str, model_id: str) -> ModelChoice | None:
-    """Return the chosen model for pricing estimates, remembered for a short while.
+    """Look up a model for cost estimates with a short timeout and cache.
 
     Parameters
     ----------
     provider_id : str
-        Provider ID saved in Settings.
+        Pi catalog ID of the provider.
     model_id : str
-        Model ID saved on the Build tab, or empty if none is chosen yet.
+        Model ID to look up for that provider.
 
     Returns
     -------
     ModelChoice | None
-        The chosen model, or None when there is nothing to price: no login, no model,
-        or the helper failed or was slow. An estimate must never fail or stall the
-        screen that shows it.
+        The matching model, or None if either ID is empty, the model is unavailable,
+        or the lookup fails or times out.
 
     Notes
     -----
-    A login that changes while the same provider and model stay chosen is noticed after
-    at most ``_ESTIMATE_MODEL_SECONDS``. Builds do not use this; they ask the helper.
+    The cache keeps the last provider and model pair for ``_ESTIMATE_MODEL_SECONDS``,
+    including a missing result. Changes to the saved login can take that long to appear.
     """
     global _estimate_model
     if not provider_id or not model_id:

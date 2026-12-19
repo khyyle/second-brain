@@ -143,11 +143,11 @@ async def test_stream_deduplicates_and_reconciles_missed_changes(
 
 
 def test_snapshot_ignores_clock_only_changes(config, job_factory):
-    from second_brain.apps.jobs.models import Job
+    from second_brain.apps.compilation.models import BuildRun
 
     job = job_factory(status="running", progress={"current": 1, "updated_at": "old"})
     first_payload, first_signature = desktop_events.read_snapshot()
-    Job.objects.filter(pk=job.pk).update(progress={"current": 1, "updated_at": "new"})
+    BuildRun.objects.filter(pk=job.pk).update(progress={"current": 1, "updated_at": "new"})
     second_payload, second_signature = desktop_events.read_snapshot()
     assert first_payload != second_payload
     assert first_signature == second_signature

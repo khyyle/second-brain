@@ -9,9 +9,9 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.test import AsyncClient
 
-from second_brain.apps.jobs.models import Job
-from second_brain.apps.jobs.services.job_queue import claim_next_job
-from second_brain.apps.jobs.worker import run_attempt
+from second_brain.apps.compilation.models import BuildRun
+from second_brain.apps.compilation.services.build_runs import claim_next_run
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.cloud_llm.pi import pi_helper
 from second_brain.pipeline_config import PipelineConfig
 
@@ -73,14 +73,14 @@ async def test_sign_in_choose_a_model_build_and_find_the_page_committed(
     # signs in again with another key and picks another model for next time.
     queued = await async_client.post("/v1/builds", {}, **options)
     assert queued.status_code == 202, queued.content
-    job = await Job.objects.aget(pk=queued.json()["id"])
+    job = await BuildRun.objects.aget(pk=queued.json()["id"])
     assert "first-key" not in json.dumps(job.config_snapshot)
     await sign_in("replacement-key")
     await choose(model=other_model)
 
     # The worker asks the queued model with the login saved now, runs the tool call the
     # model makes, and commits the page.
-    claimed = await sync_to_async(claim_next_job)()
+    claimed = await sync_to_async(claim_next_run)()
     assert claimed is not None and claimed.pk == job.pk
     await sync_to_async(run_attempt)(claimed)
     await job.arefresh_from_db()

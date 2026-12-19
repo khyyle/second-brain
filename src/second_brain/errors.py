@@ -1,21 +1,18 @@
-"""Base class for failures this pipeline expects and can explain"""
+"""Public error messages and expected pipeline failures."""
+
+CRASH_REASON = "An unexpected error occurred. For details, see the backend logs."
 
 
 class SecondBrainError(Exception):
-    """
-    A failure with a plain sentence the user can act on.
+    """An expected failure with a reason safe to show to the user.
 
-    Raise a subclass of this when correct code can still hit the failure (a bad file,
-    local inference unavailable, an exhausted account) and the raising code can say what went
-    wrong.
-
-    Unexpected failures should keep built-in exceptions so API/worker handlers log
-    the traceback and return a generic failure, and thus should not inherit this class.
+    Examples include an unreadable input file, unavailable local inference
+    or an exhausted provider account.
 
     Parameters
     ----------
     reason: str
-        One sentence, shown by clients and retained in the durable job result/error.
+        A short explanation of what went wrong, without private diagnostics.
     """
 
     def __init__(self, reason: str) -> None:

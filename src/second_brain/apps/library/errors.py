@@ -4,7 +4,7 @@ from second_brain.django_config.errors import ServiceError
 
 
 class LibraryError(ServiceError):
-    """An explainable source failure handled by the shared API error handler."""
+    """A library operation failed for a reason safe to display to the user."""
 
     status_code = 500
 
@@ -16,7 +16,7 @@ class SourceNotFoundError(LibraryError):
 
 
 class InvalidSourcePathError(LibraryError):
-    """The caller supplied something other than a safe relative raw Markdown path."""
+    """A source path is invalid or unsafe to access."""
 
     status_code = 400
 

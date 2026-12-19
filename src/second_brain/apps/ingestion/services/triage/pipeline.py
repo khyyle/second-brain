@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-from pathlib import Path
 from threading import Event
 
 from django.db import transaction
@@ -51,15 +50,15 @@ def triage_source(config: PipelineConfig, rel: str, stop: Event) -> TriageDecisi
     config: PipelineConfig
         Active vault and current triage preferences.
     rel: str
-        Raw-relative path from a scan of eligible chat lanes.
+        Path to a chat relative to raw/.
     stop: Event
-        Shutdown signal. Discard a model result that arrives after shutdown.
+        A stop request prevents classification or discards a pending result.
 
     Returns
     -------
     TriageDecision | None
-        Committed verdict, or None if the source was skipped or changed in flight.
-        Inference failures propagate so the worker can back off.
+        The saved verdict, including a skip verdict, or None if no new decision
+        was recorded. Inference failures propagate without recording a verdict.
     """
     store = TriageStore()
     try:
@@ -90,32 +89,3 @@ def triage_source(config: PipelineConfig, rel: str, stop: Event) -> TriageDecisi
     except (OSError, InvalidSourcePathError, SourceConflictError) as exc:
         logger.warning("Skipping triage for %s: %s", rel, exc)
         return None
-
-
-def triage_pending(config: PipelineConfig) -> dict[str, int]:
-    """Classify eligible sources once for callers that run a synchronous pipeline."""
-    counts = {decision.value: 0 for decision in TriageDecision}
-    stop = Event()
-    for rel in find_untriaged_sources(config, TriageStore()):
-        decision = triage_source(config, rel, stop)
-        if decision is not None:
-            counts[decision.value] += 1
-    return counts
-
-
-def worthwhile_sources(config: PipelineConfig, sources: list[str]) -> list[str]:
-    """Exclude held decisions and, when triage is enabled, undecided chats."""
-    decisions = TriageStore().get_decisions()
-    kept = []
-    for rel in sources:
-        decision = decisions.get(rel)
-        if decision in {TriageDecision.REVIEW, TriageDecision.SKIP}:
-            continue
-        if (
-            config.triage.enabled
-            and decision is None
-            and Path(rel).parts[0] in config.triage.sources
-        ):
-            continue
-        kept.append(rel)
-    return kept

@@ -5,10 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from second_brain.apps.compilation.services.build_records import BuildStore
-from second_brain.apps.compilation.services.staging import (
-    find_new_sources,
-    find_set_aside_sources,
-)
+from second_brain.apps.compilation.services.staging import get_staging
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
@@ -18,6 +15,13 @@ def _write_source(config: PipelineConfig, rel: str, body: str) -> Path:
     raw_file.parent.mkdir(parents=True, exist_ok=True)
     raw_file.write_text(body, encoding="utf-8")
     return raw_file
+
+
+def test_staging_ignores_skipped(config: PipelineConfig) -> None:
+    _write_source(config, "documents/keep.md", "keep")
+    _write_source(config, ".skipped/chatgpt/junk.md", "skip")
+
+    assert get_staging(config).ready == ["documents/keep.md"]
 
 
 def test_a_built_source_is_staged_again_once_its_file_changes(
@@ -31,7 +35,7 @@ def test_a_built_source_is_staged_again_once_its_file_changes(
 
     edited.write_text("second version", encoding="utf-8")
 
-    assert find_new_sources(config) == ["documents/edited.md"]
+    assert get_staging(config).ready == ["documents/edited.md"]
 
 
 def test_a_set_aside_source_is_staged_again_once_its_file_changes(
@@ -41,13 +45,15 @@ def test_a_set_aside_source_is_staged_again_once_its_file_changes(
     build_store.defer_sources(
         {"documents/long.md": hash_file(raw_file)}, "The model didn't finish.", retryable=True
     )
-    assert find_new_sources(config) == []
-    assert set(find_set_aside_sources(config)) == {"documents/long.md"}
+    staged = get_staging(config)
+    assert staged.ready == []
+    assert set(staged.deferred) == {"documents/long.md"}
 
     raw_file.write_text("second version", encoding="utf-8")
 
-    assert find_new_sources(config) == ["documents/long.md"]
-    assert find_set_aside_sources(config) == {}
+    staged = get_staging(config)
+    assert staged.ready == ["documents/long.md"]
+    assert staged.deferred == {}
 
 
 def test_setting_aside_one_source_leaves_other_sources_staged(
@@ -61,7 +67,7 @@ def test_setting_aside_one_source_leaves_other_sources_staged(
         retryable=True,
     )
 
-    assert find_new_sources(config) == ["documents/ready.md"]
+    assert get_staging(config).ready == ["documents/ready.md"]
 
 
 def test_a_build_record_without_a_hash_counts_as_current(config: PipelineConfig) -> None:
@@ -72,4 +78,4 @@ def test_a_build_record_without_a_hash_counts_as_current(config: PipelineConfig)
 
     CompiledSource.objects.create(raw_path="documents/old.md", compiled_at=timezone.now())
 
-    assert find_new_sources(config) == []
+    assert get_staging(config).ready == []

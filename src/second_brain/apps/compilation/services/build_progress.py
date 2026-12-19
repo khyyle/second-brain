@@ -1,4 +1,4 @@
-"""Per-job progress and cancellation for a single-operation worker process."""
+"""Progress and cancellation for the compilation worker's current run."""
 
 from __future__ import annotations
 
@@ -6,15 +6,15 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from second_brain.apps.jobs.models import Job
+from second_brain.apps.compilation.models import BuildRun
 
-_job_id = None
+_run_id: UUID | None = None
 _shutdown = False
 
 
 @dataclass(frozen=True)
 class PipelineStatus:
-    """A snapshot of pipeline progress stored on the active Job row.
+    """A snapshot of pipeline progress stored on the active BuildRun row.
 
     Parameters
     ----------
@@ -80,9 +80,9 @@ def update_progress(
     current_cost_usd: float | None = 0.0,
     current_activity: str = "",
 ) -> None:
-    """Replace progress on the bound running job.
+    """Replace progress on the bound run.
 
-    Does nothing when no job is bound or the job is no longer running.
+    Does nothing when no run is bound or the attempt is no longer running.
 
     Parameters
     ----------
@@ -122,22 +122,24 @@ def update_progress(
         current_cost_usd=current_cost_usd,
         current_activity=current_activity,
     )
-    if _job_id is not None:
-        Job.objects.filter(pk=_job_id, status=Job.Status.RUNNING).update(progress=asdict(status))
+    if _run_id is not None:
+        BuildRun.objects.filter(pk=_run_id, status=BuildRun.Status.RUNNING).update(
+            progress=asdict(status)
+        )
 
 
 def finish_progress() -> None:
-    """Mark bound-job progress as not running, retaining its counters and cost.
+    """Mark the bound run's progress as inactive, retaining its counters and cost.
 
     Returns
     -------
     None
     """
-    if _job_id is not None:
-        job = Job.objects.filter(pk=_job_id).first()
-        if job is not None:
-            progress = {**job.progress, "running": False}
-            Job.objects.filter(pk=_job_id).update(progress=progress)
+    if _run_id is not None:
+        run = BuildRun.objects.filter(pk=_run_id).first()
+        if run is not None:
+            progress = {**run.progress, "running": False}
+            BuildRun.objects.filter(pk=_run_id).update(progress=progress)
 
 
 def stop_requested() -> bool:
@@ -146,27 +148,27 @@ def stop_requested() -> bool:
     Returns
     -------
     bool
-        True if process shutdown or cancellation of the bound job was requested.
+        True if process shutdown or cancellation of the bound run was requested.
     """
     return _shutdown or (
-        _job_id is not None and Job.objects.filter(pk=_job_id, cancel_requested=True).exists()
+        _run_id is not None and BuildRun.objects.filter(pk=_run_id, cancel_requested=True).exists()
     )
 
 
-def bind_job(job_id: UUID | None) -> None:
-    """Set the active job identity for this worker process.
+def bind_run(run_id: UUID | None) -> None:
+    """Set the active run identity for this worker process.
 
     Parameters
     ----------
-    job_id: UUID | None
-        Running job to update, or None to clear the binding.
+    run_id: UUID | None
+        Attempt to update, or None to clear the binding.
 
     Returns
     -------
     None
     """
-    global _job_id
-    _job_id = job_id
+    global _run_id
+    _run_id = run_id
 
 
 def request_shutdown() -> None:

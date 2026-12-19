@@ -17,16 +17,15 @@ def list_sources(
     status: str | None
         Exact ingestion status to filter by, or None to include all statuses.
     limit: int
-        Maximum records to return. The API validates a range of 1 through 200.
+        Maximum number of records to return.
     offset: int
-        Number of matching records to skip. The API requires a nonnegative value.
+        Number of matching records to skip, starting at zero.
 
     Returns
     -------
     tuple[list[Source], int]
         The requested page and the total matching count before pagination. An empty
         page is valid, including when offset is past the last matching record.
-
     """
     sources = Source.objects.all()
     if status is not None:
@@ -55,11 +54,7 @@ def get_source(file_path: str) -> Source:
     Raises
     ------
     SourceNotFoundError
-        No Source row has the supplied file_path.
-
-    Notes
-    -----
-    Catch only DoesNotExist: database failures and programming errors must propagate.
+        No source has the supplied file path. Other database errors propagate.
     """
     try:
         return Source.objects.get(pk=file_path)

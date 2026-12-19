@@ -1,10 +1,8 @@
 """Triage prompt profiles.
 
-Each profile is a complete instruction prompt (everything before the
-document text, which the caller appends). They share an output schema
-but differ in philosophy, decision criteria, and few-shot examples so
-the user can tune what counts as "worthwhile" for their own brain via
-``triage.profile`` in config.yaml.
+The profiles share a JSON output schema but use different criteria and
+examples for deciding which sources are worthwhile. ``triage.profile`` in
+config.yaml selects the profile.
 """
 
 from __future__ import annotations
@@ -40,7 +38,7 @@ def _compose(role: str, philosophy: str, criteria: str, examples: list[str]) -> 
     Returns
     -------
     str
-        The complete prompt text (document is appended by the caller).
+        Classification instructions and examples, without the document text.
     """
     example_block = "\n\n".join(examples)
     return (

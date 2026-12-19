@@ -2,13 +2,25 @@
 
 from pathlib import Path
 
+from second_brain.apps.compilation.services import build_runs
 from second_brain.apps.ingestion.services.source_manifest import managed_imports
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.library.errors import SourceConflictError
 
 
 def require_sources_idle(raw_paths: list[str]) -> None:
-    """Check under the raw-sources lock, shared with publication and build capture."""
+    """Check whether an import, build or preview is using any selected source.
+
+    Raises
+    ------
+    SourceConflictError
+        A parse could replace a selected source, or a queued or running build
+        or preview has captured it.
+
+    Notes
+    -----
+    This check does not reserve sources. The raw-sources lock prevents
+    publication or a new capture between the check and a subsequent edit.
+    """
     selected = set(raw_paths)
     processing = managed_imports().filter(status="processing")
     for path, source_type in processing.values_list("file_path", "source_type"):
@@ -21,11 +33,7 @@ def require_sources_idle(raw_paths: list[str]) -> None:
         if affected:
             raise SourceConflictError("This source is being parsed. Try again when it finishes.")
 
-    active = Job.objects.filter(kind__in=["build", "preview"], status__in=["queued", "running"])
-    if any(
-        selected.intersection(p.get("sources", []))
-        for p in active.values_list("payload", flat=True)
-    ):
+    if build_runs.uses_sources(selected):
         raise SourceConflictError(
             "These sources belong to an active job. Finish or cancel it first."
         )

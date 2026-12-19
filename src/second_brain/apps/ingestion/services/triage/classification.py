@@ -18,7 +18,7 @@ TRIAGE_MAX_ATTEMPTS = 2
 
 
 class TriageDecision(StrEnum):
-    """Where a source goes after triage."""
+    """Possible verdicts for a source."""
 
     WORTHWHILE = "worthwhile"  # -> Claude compilation
     REVIEW = "review"  # -> inbox for a manual pass
@@ -60,10 +60,9 @@ def heuristic_skip(content: str, min_word_count: int) -> bool:
 def triage_content(content: str, config: TriageConfig) -> TriageResult:
     """Classify content via the configured triage profile.
 
-    Thin sources are skipped without model inference. Retries malformed model
-    output once, then sends the source to review.
-    Inference failures propagate without assigning a verdict. Low-confidence
-    worthwhile verdicts are demoted to review.
+    Return ``skip`` for short sources without calling the model. Retry malformed
+    output once. Return ``review`` if the retry is also malformed or if the
+    model reports ``worthwhile`` with confidence below the threshold.
 
     Parameters
     ----------

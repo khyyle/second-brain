@@ -17,7 +17,7 @@ from second_brain.pipeline_config import (
 
 
 class CompilationUpdate(Schema):
-    """Partial fields. Settings saves the provider; the Build tab saves that provider's model."""
+    """Partial update to the compilation provider, model, limits and tools."""
 
     model_config = ConfigDict(extra="forbid")
     provider: ProviderID | None = None
@@ -37,7 +37,7 @@ class SettingsPatchIn(Schema):
     triage: TriageConfig | None = None
 
     def changes(self) -> dict[str, object]:
-        """Pass only explicitly supplied fields to the preferences service."""
+        """Return the explicitly supplied fields as JSON-compatible values."""
         return self.model_dump(mode="json", exclude_unset=True)
 
 

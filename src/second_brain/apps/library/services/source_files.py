@@ -61,10 +61,12 @@ def checked_path(root: Path, *parts: str) -> Path:
     Parameters
     ----------
     root: Path
-        Trusted vault root selected by the backend launcher.
+        Trusted vault root.
     *parts: str
         Path components to append, including service-managed folders such as raw/
-        and .skipped/. Validate caller-supplied raw identifiers before passing them.
+        and .skipped/. Raw source identifiers need separate validation with
+        ``validate_raw_path``. This check only enforces filesystem containment
+        and file type.
 
     Returns
     -------
@@ -91,7 +93,7 @@ def checked_path(root: Path, *parts: str) -> Path:
 
 
 def source_locations(vault: Path, raw_path: str) -> tuple[Path, Path]:
-    """Check both possible locations for a raw source before reading or moving it.
+    """Validate the active and skipped paths for a raw source and reject duplicates.
 
     Parameters
     ----------

@@ -1,11 +1,11 @@
 """Compose the desktop's read model from the services that own its data."""
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_log import list_build_actions
-from second_brain.apps.compilation.services.build_requests import get_grouping
+from second_brain.apps.compilation.services.clustering.preview import get_grouping
 from second_brain.apps.inference.services.worker_status import read_worker_statuses
 from second_brain.apps.ingestion.services.file_imports import list_imports
 from second_brain.apps.ingestion.services.triage.worker import read_triage_status
-from second_brain.apps.jobs.models import Job
 from second_brain.apps.library.services.library_state import get_state
 from second_brain.apps.library.services.manual_triage import list_decisions
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
@@ -24,10 +24,9 @@ def get_desktop_state() -> dict:
         actions, the selected provider and model, and inference status.
     """
     config = get_pipeline_config()
-    jobs = Job.objects.defer("payload", "config_snapshot").order_by("-created_at", "-id")
-    active = [Job.Status.RUNNING, Job.Status.QUEUED]
-    displayed = list(jobs.filter(status__in=active))
-    latest = jobs.exclude(status__in=active).first()
+    jobs = BuildRun.objects.defer("payload", "config_snapshot").order_by("-created_at", "-id")
+    displayed = list(jobs.filter(status__in=BuildRun.ACTIVE_STATUSES))
+    latest = jobs.exclude(status__in=BuildRun.ACTIVE_STATUSES).first()
     if latest is not None:
         displayed.append(latest)
     return {

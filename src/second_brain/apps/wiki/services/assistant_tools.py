@@ -31,11 +31,10 @@ from second_brain.django_config.vault_storage import atomic_write, vault_lock
 
 
 def _more_note(shown: int, total: int, *, offset: int = 0, pageable: bool = True) -> str:
-    """A trailing coverage line, or '' when the whole result is shown.
+    """Describe the slice of results shown, or return '' for the full result.
 
-    When ``pageable``, the note tells the caller the next ``offset`` to fetch.
-    Otherwise it just reports how many more were withheld (for a capped result
-    with no stable paging order, like graph traversal).
+    If more results exist, include the next offset for paginated results or
+    suggest raising the limit for capped results.
     """
     if offset + shown >= total:
         return "" if offset == 0 else f"\n\n(showing {offset + 1}-{offset + shown} of {total})"

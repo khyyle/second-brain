@@ -1,16 +1,48 @@
 """Manual build requests and optional chat grouping previews."""
 
 from datetime import datetime
+from typing import Any
 
-from ninja import Schema
+from ninja import ModelSchema, Schema
 from pydantic import Field
 
+from second_brain.apps.compilation.models import BuildRun
 from second_brain.django_config.schemas import RequestSchema
 
 
 class BuildRequest(RequestSchema):
     full: bool = False
     dry_run: bool = False
+
+
+class JobOut(ModelSchema):
+    class Meta:
+        model = BuildRun
+        fields = [
+            "id",
+            "kind",
+            "status",
+            "result",
+            "error",
+            "cancel_requested",
+            "created_at",
+            "started_at",
+            "finished_at",
+        ]
+
+
+class JobPage(Schema):
+    items: list[JobOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class JobProgress(Schema):
+    """Progress counters and activity for one build or preview."""
+
+    job: JobOut
+    progress: dict[str, Any]
 
 
 class GroupMember(Schema):

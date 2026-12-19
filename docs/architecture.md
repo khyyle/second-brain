@@ -128,9 +128,9 @@ Everything sits under the vault root, `~/second-brain/`:
 
 An input file's manifest row is its queue entry. The parse worker takes one `pending` file at a time: chat exports first, then text files, then PDFs. A separate thread asks the generation server to triage published chats while parsing continues. Neither stage requires an ingest job. A failed file stays visible with its own reason and Retry; it does not hold up the files behind it.
 
-Builds and grouping previews have a different lifetime: each request creates one job with captured inputs, settings, progress and an outcome. Stop acts on that run. A quit interrupts it rather than starting more provider work without asking.
+Each build or grouping preview creates a `BuildRun` in the compilation app. The compilation worker runs these requests one at a time. The CLI and desktop app use `/jobs` to inspect a run or stop it. Quitting interrupts the build rather than starting more provider work without asking.
 
-Before queueing a build or grouping preview, the backend copies the selected Markdown into `.backend/jobs/<job-id>/raw/` and saves the current preferences with the job. Later edits cannot alter that attempt's inputs. The backend keeps the job record but [removes the copies](lifecycle.md#the-life-of-a-source) once the attempt ends.
+Before queueing a build or grouping preview, the backend copies the selected Markdown into `.backend/jobs/<job-id>/raw/` and saves the current preferences with the run. Later edits cannot alter that attempt's inputs. The backend keeps the run record but [removes the copies](lifecycle.md#the-life-of-a-source) once the attempt ends.
 
 `.clusters.json` stores the grouping preview. `.cluster-overrides.json` stores excluded sources and groups chosen for splitting.
 

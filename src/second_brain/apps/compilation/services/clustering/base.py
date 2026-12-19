@@ -9,11 +9,7 @@ from numpy.typing import ArrayLike
 
 
 class Clusterer(ABC):
-    """Partition embedding vectors into clusters.
-
-    The interface lets the compiler select its grouping strategy at
-    runtime without changing callers.
-    """
+    """Partition embedding vectors into clusters of row indices."""
 
     @abstractmethod
     def cluster(self, vectors: Sequence[ArrayLike]) -> list[list[int]]:

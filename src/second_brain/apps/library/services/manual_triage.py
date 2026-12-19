@@ -18,13 +18,11 @@ def list_decisions(decision: str | None = None) -> list[TriageDecision]:
     ----------
     decision: str | None
         Filter by "worthwhile", "review", or "skip"; None returns every verdict.
-        The API validates this choice before calling the service.
 
     Returns
     -------
     list[TriageDecision]
         Records ordered by newest triage time, then raw_path to break ties.
-
     """
     decisions = TriageDecision.objects.all()
     if decision is not None:
@@ -43,10 +41,10 @@ def update_decisions(
         Active vault paths and triage.sources, the lanes eligible for manual triage.
     raw_paths: list[str]
         Logical Markdown paths relative to raw/, without .skipped/ prefixes.
-        Duplicates are processed once; the API requires 1 through 200 entries.
+        Each distinct path is processed once.
     decision: str
         "skip" moves active copies into raw/.skipped/. "worthwhile" and "review"
-        restore held copies to raw/. Only worthwhile chats become build-eligible.
+        restore held copies to raw/.
 
     Returns
     -------
@@ -63,7 +61,8 @@ def update_decisions(
     SourceNotFoundError
         A source has neither a raw file nor an existing triage record.
     SourceConflictError
-        A move conflicts with existing content or both active/skipped copies exist.
+        A parse, build or preview uses a selected source, or a move would
+        conflict with an existing file.
 
     Notes
     -----

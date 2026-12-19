@@ -214,10 +214,7 @@ class ChandraParser(DocumentParser):
         return pages
 
     def parse_pages(self, pages: list[RenderedPage]) -> list[str]:
-        """Run Chandra on a (possibly partial) set of pre-rendered pages.
-
-        Accepts a subset of a document so cached pages can be skipped.
-        Output markdown mirrors the input order.
+        """Extract Markdown from rendered pages with Chandra.
 
         Parameters
         ----------
@@ -232,8 +229,7 @@ class ChandraParser(DocumentParser):
         Raises
         ------
         PageParseError
-            If any page fails to OCR. Fails fast so the document is marked
-            failed and retried rather than silently losing a page.
+            OCR failed on a page. Processing stops without returning partial results.
         """
         if not pages:
             return []

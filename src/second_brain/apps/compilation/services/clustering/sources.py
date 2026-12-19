@@ -83,11 +83,7 @@ def cluster_scoped_sources(
     signature_chars: int = 8000,
     progress: ProgressCallback | None = None,
 ) -> list[list[str]]:
-    """Cluster only sources in the configured lanes; pass others through.
-
-    Sources whose lane is outside `in_scope_lanes` become singletons, so
-    deliberately dropped material compiles one source per run while bulk
-    imports are grouped.
+    """Cluster sources in the selected lanes and return all others as singletons.
 
     Parameters
     ----------

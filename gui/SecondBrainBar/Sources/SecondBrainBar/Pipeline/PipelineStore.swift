@@ -179,10 +179,11 @@ final class PipelineStore: ObservableObject {
             catch { actionError = error.localizedDescription }
         }
     }
-    /// Settings can connect or disconnect the provider. Don't show the old answer while rereading.
+    /// Reset the model list to `.loading` without starting a request.
     func forgetBuildModels() { buildModels = .loading }
 
-    /// Reread what the saved provider offers. The last answer stays on screen meanwhile.
+    /// Fetch models for the selected provider. Keep the current list during a
+    /// refresh of the same provider and discard replies for a different provider.
     func refreshBuildModels() async {
         let provider = compilationProvider
         guard !provider.isEmpty else {

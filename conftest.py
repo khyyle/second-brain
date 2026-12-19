@@ -104,35 +104,9 @@ def api_client(config, client, settings):
 @pytest.fixture
 def job_factory(transactional_db):
     """Create a build or grouping preview attempt."""
-    from second_brain.apps.jobs.models import Job
+    from second_brain.apps.compilation.models import BuildRun
 
     def create(*, kind="build", **fields):
-        return Job.objects.create(kind=kind, **fields)
+        return BuildRun.objects.create(kind=kind, **fields)
 
     return create
-
-
-@pytest.fixture
-def active_job(job_factory):
-    """Bind worker progress to a real job and always clear process-local worker state."""
-    from second_brain.apps.jobs.services import job_progress
-
-    job = job_factory(status="running")
-    job_progress.bind_job(job.pk)
-    job_progress._shutdown = False
-    try:
-        yield job
-    finally:
-        job_progress.bind_job(None)
-        job_progress._shutdown = False
-
-
-@pytest.fixture
-def read_job_progress(active_job):
-    """Read a fresh progress snapshot from the ORM, shared by all worker feature tests."""
-
-    def read():
-        active_job.refresh_from_db()
-        return dict(active_job.progress)
-
-    return read

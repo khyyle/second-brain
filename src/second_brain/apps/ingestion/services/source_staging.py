@@ -67,7 +67,7 @@ def stage_source_copy(
     *,
     explicit: bool = False,
 ) -> Path:
-    """Copy a new or changed source version into drops/.
+    """Stage an original in drops/ or reuse its existing ingestion record.
 
     Parameters
     ----------
@@ -80,13 +80,18 @@ def stage_source_copy(
     manifest: Manifest
         Ingestion records linking copies to their originals.
     explicit: bool
-        An upload or Retry can replace a removed, failed, or in-flight version.
+        Allow an unchanged original to replace a removed, failed or in-flight copy.
 
     Returns
     -------
     Path
-        Path of the tracked input. Caller holds the imports lock from selection
-        of the copy name through recording the new version.
+        Path of the tracked input. A previously processed copy may no longer
+        exist on disk.
+
+    Notes
+    -----
+    Choosing a name and recording the copy require exclusive access to imports.
+    Without the imports lock, two files could claim the same destination.
     """
     if not origin.is_absolute() or origin.resolve() != origin or not origin.is_file():
         raise ServiceError("The original is no longer a regular file at its selected path.")

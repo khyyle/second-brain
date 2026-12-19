@@ -1,4 +1,4 @@
-"""Library API shapes; database models and HTTP payloads have separate responsibilities."""
+"""Request and response schemas for the library API."""
 
 from datetime import datetime
 from typing import Literal
@@ -14,7 +14,7 @@ SourceStatus = Literal["pending", "processing", "complete", "duplicate", "failed
 
 
 class SourceListQuery(RequestSchema):
-    """GET /sources query parameters; Ninja validates these before calling the view."""
+    """Status filter and pagination limits for GET /sources."""
 
     status: SourceStatus | None = None
     limit: int = Field(default=50, ge=1, le=200)

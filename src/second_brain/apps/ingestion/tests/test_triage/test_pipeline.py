@@ -10,7 +10,6 @@ from second_brain.apps.ingestion.services.triage import classification
 from second_brain.apps.ingestion.services.triage.pipeline import (
     find_untriaged_sources,
     triage_source,
-    worthwhile_sources,
 )
 from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
 from second_brain.apps.library.models import TriageDecision
@@ -37,7 +36,6 @@ def test_only_undecided_chats_are_classified_and_routed(
     doc.parent.mkdir()
     doc.touch()
     assert find_untriaged_sources(config, TriageStore()) == [rel]
-    assert worthwhile_sources(config, [rel, "documents/doc.md"]) == ["documents/doc.md"]
     generate = Mock(return_value=f'{{"decision":"{verdict}", "confidence":0.9}}')
     monkeypatch.setattr(classification, "generate_json", generate)
 
@@ -45,7 +43,7 @@ def test_only_undecided_chats_are_classified_and_routed(
     assert triage_source(config, rel, Event()) is None
     assert find_untriaged_sources(config, TriageStore()) == []
     generate.assert_called_once()
-    assert worthwhile_sources(config, [rel]) == ([rel] if verdict == "worthwhile" else [])
+    assert TriageStore().get_decisions() == {rel: verdict}
     assert chat.exists() == (verdict != "skip")
     if verdict == "skip":
         assert (config.raw_dir / ".skipped" / rel).read_text() == "body " * 300
@@ -95,9 +93,8 @@ def test_stale_result_does_not_record_move_or_copy(
     assert chat.exists() == (interrupt != "remove")
 
 
-def test_disabled_triage_does_not_hold_undecided_chats(config: PipelineConfig, chat: Path) -> None:
+def test_disabled_triage_leaves_undecided_chats_alone(config: PipelineConfig, chat: Path) -> None:
     config = config.model_copy(
         update={"triage": config.triage.model_copy(update={"enabled": False})}
     )
     assert find_untriaged_sources(config, TriageStore()) == []
-    assert worthwhile_sources(config, ["chatgpt/chat.md"]) == ["chatgpt/chat.md"]

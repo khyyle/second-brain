@@ -7,12 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from django.test import Client
 
-from second_brain.apps.compilation.services.clustering import preview as preview_mod
+from second_brain.apps.compilation.services.build_runs import claim_next_run
 from second_brain.apps.compilation.services.clustering.preview import (
     CLUSTERS_FILENAME,
     OVERRIDES_FILENAME,
     apply_overrides,
+    build_preview,
     clear_preview,
     group_cost_usd,
     load_preview,
@@ -21,7 +23,9 @@ from second_brain.apps.compilation.services.clustering.preview import (
     with_estimates,
     work_units_from_preview,
 )
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.preferences.services.agent_provider.model_selection import ModelPrice
+from second_brain.pipeline_config import PipelineConfig
 
 
 def _group(group_id: str, *rels: str) -> dict:
@@ -30,6 +34,38 @@ def _group(group_id: str, *rels: str) -> dict:
         "title": rels[0],
         "members": [{"rel": rel, "bytes": 100} for rel in rels],
     }
+
+
+def test_grouping_preview_without_clustering_needs_no_model(
+    api_client: Client, config: PipelineConfig
+) -> None:
+    source = config.raw_dir / "documents" / "a.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("A source")
+    response = api_client.post("/v1/grouping-plan/preview")
+    assert response.status_code == 202
+    run = claim_next_run()
+    assert run is not None and str(run.pk) == response.json()["id"]
+    run_attempt(run)
+    run.refresh_from_db()
+    assert run.status == "succeeded", run.error
+    plan = api_client.get("/v1/grouping-plan").json()
+    assert plan["source_count"] == 1
+    invalid = api_client.put(
+        "/v1/grouping-plan/overrides",
+        data={"split_groups": ["unknown"]},
+        content_type="application/json",
+    )
+    assert invalid.status_code == 400
+
+    overrides = {"excluded": ["documents/a.md"], "split_groups": []}
+    saved = api_client.put(
+        "/v1/grouping-plan/overrides", data=overrides, content_type="application/json"
+    )
+    assert saved.status_code == 200
+    assert api_client.get("/v1/grouping-plan").json()["overrides"] == overrides
+    assert api_client.delete("/v1/grouping-plan").status_code == 204
+    assert api_client.get("/v1/grouping-plan").json() is None
 
 
 def test_apply_overrides_no_corrections_keeps_groups() -> None:
@@ -147,8 +183,7 @@ def test_build_preview_groups_sources(tmp_path: Path, monkeypatch: pytest.Monkey
 
     # Group a+b together, c alone, without running inference.
     monkeypatch.setattr(
-        preview_mod,
-        "cluster_scoped_sources",
+        "second_brain.apps.compilation.services.clustering.planning.cluster_scoped_sources",
         lambda *args, **kwargs: [["chatgpt/a.md", "chatgpt/b.md"], ["chatgpt/c.md"]],
     )
 
@@ -159,14 +194,12 @@ def test_build_preview_groups_sources(tmp_path: Path, monkeypatch: pytest.Monkey
         ),
     )
 
-    monkeypatch.setattr(preview_mod, "get_clusterer", lambda config: object())
     monkeypatch.setattr(
-        preview_mod,
-        "_staged_sources",
-        lambda config: ["chatgpt/a.md", "chatgpt/b.md", "chatgpt/c.md"],
+        "second_brain.apps.compilation.services.clustering.planning.get_clusterer",
+        lambda config: object(),
     )
 
-    artifact = preview_mod.build_preview(stub_config)
+    artifact = build_preview(stub_config, ["chatgpt/a.md", "chatgpt/b.md", "chatgpt/c.md"])
 
     assert artifact["source_count"] == 3
     assert artifact["group_count"] == 2
