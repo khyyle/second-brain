@@ -10,7 +10,11 @@ from pathlib import Path
 
 from second_brain.apps.compilation.services.clustering.planning import group_sources
 from second_brain.apps.compilation.services.clustering.sources import ProgressCallback
+from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.preferences.services.agent_provider.model_selection import ModelPrice
+from second_brain.apps.preferences.services.user_settings import get_pipeline_config
+from second_brain.django_config.errors import ServiceError
+from second_brain.django_config.paths import get_vault_paths
 from second_brain.django_config.vault_storage import atomic_write, vault_lock
 from second_brain.pipeline_config import PipelineConfig
 
@@ -228,6 +232,60 @@ def _load_overrides(data_dir: Path) -> dict:
         "excluded": list(data.get("excluded", [])),
         "split_groups": list(data.get("split_groups", [])),
     }
+
+
+def get_grouping() -> dict | None:
+    """Return the last preview and its current user corrections, or None.
+
+    Returns
+    -------
+    dict | None
+        Saved grouping preview with current overrides and what it would cost to build
+        with the current model, or None if the preview file is missing, unreadable
+        or contains invalid JSON.
+    """
+    root = get_vault_paths().data_dir
+    with vault_lock("grouping"):
+        plan = load_preview(root)
+        if plan is None:
+            return None
+        overrides = _load_overrides(root)
+    compilation = get_pipeline_config().compilation
+    model = model_selection.model_for_estimates(compilation.provider, compilation.model)
+    return {**with_estimates(plan, model and model.price), "overrides": overrides}
+
+
+def update_grouping(overrides: dict) -> dict:
+    """Validate member/group IDs against the current preview and atomically save corrections.
+
+    Parameters
+    ----------
+    overrides: dict
+        Excluded source paths and split-group IDs under the excluded and split_groups keys.
+        All members and IDs must belong to the saved preview.
+
+    Returns
+    -------
+    dict
+        The validated overrides written to disk.
+    """
+    root = get_vault_paths().data_dir
+    with vault_lock("grouping"):
+        plan = load_preview(root)
+        if plan is None:
+            raise ServiceError("Create a grouping preview first.")
+        if not set(overrides["excluded"]) <= preview_members(plan):
+            raise ServiceError("An excluded source is not part of this preview.")
+        if not set(overrides["split_groups"]) <= {group["id"] for group in plan["groups"]}:
+            raise ServiceError("A split group is not part of this preview.")
+        atomic_write(root / OVERRIDES_FILENAME, json.dumps(overrides))
+    return overrides
+
+
+def clear_grouping() -> None:
+    """Discard the preview and corrections without changing source eligibility."""
+    with vault_lock("grouping"):
+        clear_preview(get_vault_paths().data_dir)
 
 
 def apply_overrides(groups: list[dict], overrides: dict) -> list[list[str]]:

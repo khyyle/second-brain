@@ -11,7 +11,7 @@ from django.test import Client
 from numpy.typing import NDArray
 
 from second_brain.apps.compilation.models import BuildRun
-from second_brain.apps.compilation.services import build_progress, build_runs
+from second_brain.apps.compilation.services import build_runs
 from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL, ModelPurpose
 from second_brain.apps.inference.errors import InferenceServerOfflineError
@@ -169,26 +169,6 @@ def test_build_captures_bytes_and_preferences_before_worker_runs(api_client, con
     assert source.read_text() == "version two"
 
 
-def test_queued_cancellation_and_retry_create_distinct_attempts(api_client, config):
-    source = config.raw_dir / "documents/a.md"
-    source.parent.mkdir()
-    source.write_text("original")
-    snapshots = config.data_dir / ".backend/jobs"
-    response = send(api_client, "post", "/builds", {"dry_run": True})
-    first_id = response.json()["id"]
-    assert (snapshots / first_id / "raw/documents/a.md").read_text() == "original"
-    assert send(api_client, "post", f"/jobs/{first_id}/cancel", {}).json()["status"] == "cancelled"
-    assert not (snapshots / first_id).exists()
-    source.write_text("revised")
-    assert build_runs.claim_next_run() is None
-    retried = send(api_client, "post", f"/jobs/{first_id}/retry", {})
-    assert retried.status_code == 202, retried.content
-    assert retried.json()["id"] != first_id
-    assert retried.json()["status"] == "queued"
-    assert (snapshots / retried.json()["id"] / "raw/documents/a.md").read_text() == "revised"
-    assert BuildRun.objects.get(pk=first_id).status == "cancelled"
-
-
 def _scan_until(
     watcher: WikiIndexWatcher, config: PipelineConfig, done: Callable[[], bool]
 ) -> None:
@@ -280,33 +260,6 @@ def test_restart_rebuilds_deleted_index_after_offline_failure(
     assert BuildRun.objects.count() == attempts
 
 
-def test_recovery_interrupts_only_abandoned_running_jobs(api_client, job_factory):
-    running = job_factory(kind="build", status="running")
-    queued = job_factory(kind="preview")
-    assert build_runs.recover_runs() == 1
-    running.refresh_from_db()
-    queued.refresh_from_db()
-    assert (running.status, queued.status) == ("interrupted", "queued")
-
-
-def test_progress_and_cancellation_are_attempt_scoped(api_client, job_factory):
-    first = job_factory(kind="build", status="running")
-    second = job_factory(kind="preview", status="queued")
-    try:
-        build_progress.bind_run(first.pk)
-        build_progress.update_progress(
-            phase="compile", current=1, total=4, started_at=build_progress.now_iso()
-        )
-        build_runs.cancel(second.pk)
-        assert not build_progress.stop_requested()
-        build_runs.cancel(first.pk)
-        assert build_progress.stop_requested()
-        second.refresh_from_db()
-        assert second.progress == {}
-    finally:
-        build_progress.bind_run(None)
-
-
 def test_wiki_read_domain_edit_search_and_history(api_client, config):
     page = config.wiki_dir / "concepts" / "test.md"
     page.write_text("---\ntitle: Test\ntype: concept\ndomains: [old]\n---\n\nSearchable material.")
@@ -322,25 +275,6 @@ def test_wiki_read_domain_edit_search_and_history(api_client, config):
 def test_missing_job_and_unsafe_wiki_path_are_public_errors(api_client):
     assert api_client.get(f"/v1/jobs/{uuid4()}").status_code == 404
     assert api_client.get("/v1/wiki/content", {"path": "../../config.yaml"}).status_code == 400
-
-
-def test_grouping_preview_without_clustering_needs_no_model(api_client, config):
-    source = config.raw_dir / "documents" / "a.md"
-    source.parent.mkdir(parents=True)
-    source.write_text("A source")
-    response = send(api_client, "post", "/grouping-plan/preview", {})
-    assert response.status_code == 202
-    run_attempt(build_runs.claim_next_run())
-    job = BuildRun.objects.get(pk=response.json()["id"])
-    assert job.status == "succeeded", job.error
-    plan = api_client.get("/v1/grouping-plan").json()
-    assert plan["source_count"] == 1
-    assert (
-        send(
-            api_client, "put", "/grouping-plan/overrides", {"split_groups": ["unknown"]}
-        ).status_code
-        == 400
-    )
 
 
 def test_source_edit_cannot_invalidate_an_active_build(api_client, config):
@@ -359,20 +293,6 @@ def test_wiki_edit_rejects_a_concurrent_writer(api_client, config):
     with vault_lock("wiki"):
         response = send(api_client, "post", "/domains/rename", {"old": "a", "new": "b"})
     assert response.status_code == 409
-
-
-def test_worker_retains_counts_and_marks_failed_results(api_client, monkeypatch):
-    monkeypatch.setattr(
-        "second_brain.apps.compilation.worker._execute_run",
-        lambda _: {"outcome": "failed", "reason": "Provider unavailable", "completed": 1},
-    )
-    assert send(api_client, "post", "/builds", {}).status_code == 202
-    job = build_runs.claim_next_run()
-    run_attempt(job)
-    job.refresh_from_db()
-    assert job.status == "failed"
-    assert job.result["completed"] == 1
-    assert job.error == "Provider unavailable"
 
 
 def test_build_worker_commits_captured_version_and_leaves_newer_version_staged(

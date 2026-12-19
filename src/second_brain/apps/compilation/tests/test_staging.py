@@ -17,6 +17,13 @@ def _write_source(config: PipelineConfig, rel: str, body: str) -> Path:
     return raw_file
 
 
+def test_staging_ignores_skipped(config: PipelineConfig) -> None:
+    _write_source(config, "documents/keep.md", "keep")
+    _write_source(config, ".skipped/chatgpt/junk.md", "skip")
+
+    assert get_staging(config).ready == ["documents/keep.md"]
+
+
 def test_a_built_source_is_staged_again_once_its_file_changes(
     config: PipelineConfig, build_store: BuildStore
 ) -> None:

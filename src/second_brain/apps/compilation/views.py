@@ -16,6 +16,7 @@ from second_brain.apps.compilation.schemas import (
     JobProgress,
 )
 from second_brain.apps.compilation.services import build_log, build_requests, build_runs
+from second_brain.apps.compilation.services.clustering import preview
 from second_brain.django_config.schemas import ErrorResponse
 
 router = Router(tags=["Compilation"])
@@ -92,7 +93,7 @@ def get_grouping(request: HttpRequest) -> dict | None:
     dict | None
         Saved preview and overrides, or None if no preview exists.
     """
-    return build_requests.get_grouping()
+    return preview.get_grouping()
 
 
 @router.put(
@@ -114,7 +115,7 @@ def update_grouping(request: HttpRequest, payload: GroupingOverrides) -> dict:
     dict
         Validated, persisted overrides.
     """
-    return build_requests.update_grouping(payload.model_dump())
+    return preview.update_grouping(payload.model_dump())
 
 
 @router.delete(
@@ -134,7 +135,7 @@ def clear_grouping(request: HttpRequest) -> Status[None]:
     Status[None]
         HTTP 204 with no body after removing the preview and overrides.
     """
-    build_requests.clear_grouping()
+    preview.clear_grouping()
     return Status(204, None)
 
 

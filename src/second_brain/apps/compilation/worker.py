@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 
 def _execute_run(run: BuildRun) -> dict:
     """Verify the input snapshot and run the requested build, dry run or preview."""
-    from second_brain.apps.compilation.outcomes import StageOutcome
     from second_brain.apps.compilation.services import build_progress
     from second_brain.apps.compilation.services.build_curation import finalize_build_curation
     from second_brain.apps.compilation.services.build_records import BuildStore
@@ -64,7 +63,7 @@ def _execute_run(run: BuildRun) -> dict:
             "outcome": "ok",
         }
 
-    from second_brain.apps.compilation.services.compiler import run_compilation
+    from second_brain.apps.compilation.services.compiler import StageOutcome, run_compilation
     from second_brain.apps.wiki.services.wiki_queries import refresh_index
 
     with vault_lock("wiki", blocking=False):

@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 
-from second_brain.apps.compilation.outcomes import StageOutcome
 from second_brain.apps.compilation.services import compiler
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
 from second_brain.apps.compilation.services.build_log import BUILD_LOG_FILENAME
 from second_brain.apps.compilation.services.build_records import BuildStore
+from second_brain.apps.compilation.services.compiler import StageOutcome
 from second_brain.apps.compilation.tests.fakes import (
     Turn,
     finished,

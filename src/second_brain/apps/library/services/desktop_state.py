@@ -2,7 +2,7 @@
 
 from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_log import list_build_actions
-from second_brain.apps.compilation.services.build_requests import get_grouping
+from second_brain.apps.compilation.services.clustering.preview import get_grouping
 from second_brain.apps.inference.services.worker_status import read_worker_statuses
 from second_brain.apps.ingestion.services.file_imports import list_imports
 from second_brain.apps.ingestion.services.triage.worker import read_triage_status

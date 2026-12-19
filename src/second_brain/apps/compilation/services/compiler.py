@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from enum import Enum
 from pathlib import Path
 from typing import assert_never
 
 from asgiref.sync import async_to_sync
 
-from second_brain.apps.compilation.outcomes import StageOutcome
 from second_brain.apps.compilation.services.agent.loop import (
     READING_SOURCES_ACTIVITY,
     RunOutcome,
@@ -37,6 +37,16 @@ logger = logging.getLogger(__name__)
 
 # Sources leave room for instructions, tools, and the conversation history.
 _INLINE_SOURCE_WINDOW_FRACTION = 0.6
+
+
+class StageOutcome(Enum):
+    """Result of compilation across all groups, distinct from the run's queue status."""
+
+    OK = "ok"
+    PARTIAL = "partial"
+    CAPPED = "capped"
+    FAILED = "failed"
+    STOPPED = "stopped"
 
 
 def _hash_sources(raw_dir: Path, raw_paths: list[str]) -> dict[str, str]:

@@ -1,6 +1,5 @@
-"""Queue builds and previews and manage saved grouping corrections."""
+"""Capture inputs and queue builds and grouping previews."""
 
-import json
 from uuid import uuid4
 
 from asgiref.sync import async_to_sync
@@ -12,16 +11,14 @@ from second_brain.apps.compilation.services.build_snapshots import (
     discard_snapshot,
     snapshot_dir,
 )
-from second_brain.apps.compilation.services.clustering import preview as clustering
+from second_brain.apps.compilation.services.clustering.preview import reconcile_work_units
 from second_brain.apps.compilation.services.staging import get_staging
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.preferences.services.user_settings import (
     get_pipeline_config,
     get_preferences,
 )
-from second_brain.django_config.errors import ServiceError
-from second_brain.django_config.paths import get_vault_paths
-from second_brain.django_config.vault_storage import atomic_write, vault_lock
+from second_brain.django_config.vault_storage import vault_lock
 
 
 def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = False) -> BuildRun:
@@ -66,7 +63,7 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
                 )
                 payload["curation_version"] = capture_curation_version()
             if not preview:
-                payload["work_units"] = clustering.reconcile_work_units(config.data_dir, sources)
+                payload["work_units"] = reconcile_work_units(config.data_dir, sources)
             payload["hashes"] = copy_sources(config.data_dir, root, sources)
             return BuildRun.objects.create(
                 id=run_id,
@@ -77,62 +74,3 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
         except BaseException:
             discard_snapshot(run_id)
             raise
-
-
-def get_grouping() -> dict | None:
-    """Return the last preview and its current user corrections, or None.
-
-    Returns
-    -------
-    dict | None
-        Saved grouping preview with current overrides and what it would cost to build
-        with the current model, or None if the preview file is missing, unreadable
-        or contains invalid JSON.
-    """
-    root = get_vault_paths().data_dir
-    with vault_lock("grouping"):
-        plan = clustering.load_preview(root)
-        if plan is None:
-            return None
-        overrides = clustering._load_overrides(root)
-    compilation = get_pipeline_config().compilation
-    model = model_selection.model_for_estimates(compilation.provider, compilation.model)
-    return {**clustering.with_estimates(plan, model and model.price), "overrides": overrides}
-
-
-def update_grouping(overrides: dict) -> dict:
-    """Validate member/group IDs against the current preview and atomically save corrections.
-
-    Parameters
-    ----------
-    overrides: dict
-        Excluded source paths and split-group IDs under the excluded and split_groups keys.
-        All members and IDs must belong to the saved preview.
-
-    Returns
-    -------
-    dict
-        The validated overrides written to disk.
-    """
-    root = get_vault_paths().data_dir
-    with vault_lock("grouping"):
-        plan = clustering.load_preview(root)
-        if plan is None:
-            raise ServiceError("Create a grouping preview first.")
-        if not set(overrides["excluded"]) <= clustering.preview_members(plan):
-            raise ServiceError("An excluded source is not part of this preview.")
-        if not set(overrides["split_groups"]) <= {group["id"] for group in plan["groups"]}:
-            raise ServiceError("A split group is not part of this preview.")
-        atomic_write(root / clustering.OVERRIDES_FILENAME, json.dumps(overrides))
-    return overrides
-
-
-def clear_grouping() -> None:
-    """Discard the preview and corrections without changing source eligibility.
-
-    Returns
-    -------
-    None
-    """
-    with vault_lock("grouping"):
-        clustering.clear_preview(get_vault_paths().data_dir)
