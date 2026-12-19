@@ -11,108 +11,81 @@ from second_brain.apps.compilation.services.build_snapshots import (
     discard_snapshot,
     prune_snapshots,
 )
-from second_brain.apps.preferences.services.user_settings import get_preferences
 from second_brain.django_config.errors import ConflictError, NotFoundError, ServiceError
 
 
-def enqueue_job(
-    kind: str, payload: dict, *, snapshot: dict | None = None, job_id: UUID | None = None
-) -> BuildRun:
-    """Persist a validated build request and its captured preferences.
-
-    Parameters
-    ----------
-    kind: str
-        Build or preview.
-    payload: dict
-        Validated operation arguments. Never contains credentials.
-    snapshot: dict | None
-        Captured preferences, or None to capture current preferences.
-    job_id: UUID | None
-        Preallocated identity when the input directory has already been prepared.
-
-    Returns
-    -------
-    BuildRun
-        Queued record visible to the worker only after its transaction commits.
-    """
-    if kind not in {"build", "preview"}:
-        raise ServiceError("Unsupported job kind.")
-    values = {
-        "kind": kind,
-        "payload": payload,
-        "config_snapshot": snapshot
-        if snapshot is not None
-        else get_preferences().model_dump(mode="json"),
-    }
-    if job_id is not None:
-        values["id"] = job_id
-    return BuildRun.objects.create(**values)
-
-
-def get_job(job_id: UUID) -> BuildRun:
+def get_run(run_id: UUID) -> BuildRun:
     """Return an attempt or raise NotFoundError if its ID is unknown."""
     try:
-        return BuildRun.objects.get(pk=job_id)
+        return BuildRun.objects.get(pk=run_id)
     except BuildRun.DoesNotExist as exc:
         raise NotFoundError("This job does not exist.") from exc
 
 
-def list_jobs(*, status: str | None, limit: int, offset: int) -> dict:
+def list_runs(*, status: str | None, limit: int, offset: int) -> dict:
     """Return a page of attempts, newest first, optionally filtered by status."""
     if status is not None and status not in BuildRun.Status.values:
         raise ServiceError("Unknown job status.")
-    jobs = BuildRun.objects.all()
+    runs = BuildRun.objects.all()
     if status is not None:
-        jobs = jobs.filter(status=status)
+        runs = runs.filter(status=status)
     return {
-        "items": list(jobs.order_by("-created_at", "-id")[offset : offset + limit]),
-        "total": jobs.count(),
+        "items": list(runs.order_by("-created_at", "-id")[offset : offset + limit]),
+        "total": runs.count(),
         "limit": limit,
         "offset": offset,
     }
 
 
-def claim_next_job() -> BuildRun | None:
+def uses_sources(raw_paths: set[str]) -> bool:
+    """Check for captured inputs while the caller holds the raw-sources lock."""
+    active = BuildRun.objects.filter(status__in=BuildRun.ACTIVE_STATUSES)
+    return any(
+        raw_paths.intersection(payload.get("sources", []))
+        for payload in active.values_list("payload", flat=True)
+    )
+
+
+def claim_next_run() -> BuildRun | None:
     """Claim the oldest queued attempt in one short IMMEDIATE SQLite transaction.
 
     The caller holds the exclusive build worker lock. Execution starts after commit.
     """
     with transaction.atomic():
-        job = (
+        run = (
             BuildRun.objects.filter(status=BuildRun.Status.QUEUED)
             .order_by("created_at", "id")
             .first()
         )
-        if job is not None:
-            job.status = BuildRun.Status.RUNNING
-            job.started_at = timezone.now()
-            job.save(update_fields=["status", "started_at"])
-        return job
+        if run is not None:
+            run.status = BuildRun.Status.RUNNING
+            run.started_at = timezone.now()
+            run.save(update_fields=["status", "started_at"])
+        return run
 
 
-def cancel(job_id: UUID) -> BuildRun:
+def cancel(run_id: UUID) -> BuildRun:
     """Cancel queued work or request a cooperative stop for a running attempt."""
     with transaction.atomic():
-        job = get_job(job_id)
-        if job.status == BuildRun.Status.QUEUED:
-            cancelled = BuildRun.objects.filter(pk=job_id, status=BuildRun.Status.QUEUED).update(
+        run = get_run(run_id)
+        if run.status == BuildRun.Status.QUEUED:
+            cancelled = BuildRun.objects.filter(pk=run_id, status=BuildRun.Status.QUEUED).update(
                 status=BuildRun.Status.CANCELLED, cancel_requested=True, finished_at=timezone.now()
             )
             if cancelled:
-                transaction.on_commit(lambda: discard_snapshot(job.pk))
-        elif job.status == BuildRun.Status.RUNNING:
-            BuildRun.objects.filter(pk=job_id, status=BuildRun.Status.RUNNING).update(
+                transaction.on_commit(lambda: discard_snapshot(run_id))
+        elif run.status == BuildRun.Status.RUNNING:
+            BuildRun.objects.filter(pk=run_id, status=BuildRun.Status.RUNNING).update(
                 cancel_requested=True
             )
-        return get_job(job_id)
+        return get_run(run_id)
 
 
-def retry(job_id: UUID) -> BuildRun:
+def retry(run_id: UUID) -> BuildRun:
     """Create a fresh snapshot from current inputs and settings; keep the old attempt."""
     from second_brain.apps.compilation.services.build_requests import request_build
 
-    old = get_job(job_id)
+    old = get_run(run_id)
     if old.status not in {
         BuildRun.Status.FAILED,
         BuildRun.Status.CANCELLED,
@@ -139,7 +112,7 @@ def interrupt_queued_builds() -> int:
     )
 
 
-def recover_jobs() -> int:
+def recover_runs() -> int:
     """Interrupt abandoned runs on worker respawn, not new requests from this session."""
     interrupted = BuildRun.objects.filter(status=BuildRun.Status.RUNNING).update(
         status=BuildRun.Status.INTERRUPTED,

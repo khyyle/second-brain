@@ -10,7 +10,7 @@ from django.conf import settings
 from django.test import AsyncClient
 
 from second_brain.apps.compilation.models import BuildRun
-from second_brain.apps.jobs.services.job_queue import claim_next_job
+from second_brain.apps.compilation.services.build_runs import claim_next_run
 from second_brain.apps.jobs.worker import run_attempt
 from second_brain.cloud_llm.pi import pi_helper
 from second_brain.pipeline_config import PipelineConfig
@@ -80,7 +80,7 @@ async def test_sign_in_choose_a_model_build_and_find_the_page_committed(
 
     # The worker asks the queued model with the login saved now, runs the tool call the
     # model makes, and commits the page.
-    claimed = await sync_to_async(claim_next_job)()
+    claimed = await sync_to_async(claim_next_run)()
     assert claimed is not None and claimed.pk == job.pk
     await sync_to_async(run_attempt)(claimed)
     await job.arefresh_from_db()

@@ -48,7 +48,7 @@ def main() -> None:
     # ASGI child does not repeat this startup sequence.
     settings.VAULT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"Using vault: {settings.VAULT_DIR}", flush=True)
-    from second_brain.apps.jobs.services.job_queue import interrupt_queued_builds
+    from second_brain.apps.compilation.services.build_runs import interrupt_queued_builds
     from second_brain.django_config.vault_storage import vault_lock
 
     with vault_lock("backend", blocking=False):

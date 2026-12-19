@@ -11,11 +11,12 @@ from django.test import Client
 from numpy.typing import NDArray
 
 from second_brain.apps.compilation.models import BuildRun
+from second_brain.apps.compilation.services import build_runs
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL, ModelPurpose
 from second_brain.apps.inference.errors import InferenceServerOfflineError
 from second_brain.apps.inference.services.worker_client import EmbeddingRole
 from second_brain.apps.ingestion.services.file_ingestion import process_next_file
-from second_brain.apps.jobs.services import job_progress, job_queue
+from second_brain.apps.jobs.services import job_progress
 from second_brain.apps.jobs.worker import run_attempt
 from second_brain.apps.library.models import Source
 from second_brain.apps.preferences.services.user_settings import get_preferences
@@ -144,7 +145,7 @@ def test_build_does_not_wait_for_or_pick_up_inflight_imports(api_client, config,
     job = BuildRun.objects.get(pk=response.json()["id"])
     assert process_next_file(config)
     assert (ready.parent / "later.md").is_file()
-    run_attempt(job_queue.claim_next_job())
+    run_attempt(build_runs.claim_next_run())
     job.refresh_from_db()
     assert job.result["planned_sources"] == ["documents/ready.md"]
 
@@ -162,7 +163,7 @@ def test_build_captures_bytes_and_preferences_before_worker_runs(api_client, con
     assert captured.read_text() == "version one"
     assert job.config_snapshot["compilation"]["max_iterations"] == 100
     assert "data_dir" not in job.config_snapshot
-    run_attempt(job_queue.claim_next_job())
+    run_attempt(build_runs.claim_next_run())
     job.refresh_from_db()
     assert job.status == "succeeded", job.error
     assert not captured.exists()
@@ -180,7 +181,7 @@ def test_queued_cancellation_and_retry_create_distinct_attempts(api_client, conf
     assert send(api_client, "post", f"/jobs/{first_id}/cancel", {}).json()["status"] == "cancelled"
     assert not (snapshots / first_id).exists()
     source.write_text("revised")
-    assert job_queue.claim_next_job() is None
+    assert build_runs.claim_next_run() is None
     retried = send(api_client, "post", f"/jobs/{first_id}/retry", {})
     assert retried.status_code == 202, retried.content
     assert retried.json()["id"] != first_id
@@ -283,7 +284,7 @@ def test_restart_rebuilds_deleted_index_after_offline_failure(
 def test_recovery_interrupts_only_abandoned_running_jobs(api_client, job_factory):
     running = job_factory(kind="build", status="running")
     queued = job_factory(kind="preview")
-    assert job_queue.recover_jobs() == 1
+    assert build_runs.recover_runs() == 1
     running.refresh_from_db()
     queued.refresh_from_db()
     assert (running.status, queued.status) == ("interrupted", "queued")
@@ -297,9 +298,9 @@ def test_progress_and_cancellation_are_attempt_scoped(api_client, job_factory):
         job_progress.update_progress(
             phase="compile", current=1, total=4, started_at=job_progress.now_iso()
         )
-        job_queue.cancel(second.pk)
+        build_runs.cancel(second.pk)
         assert not job_progress.stop_requested()
-        job_queue.cancel(first.pk)
+        build_runs.cancel(first.pk)
         assert job_progress.stop_requested()
         second.refresh_from_db()
         assert second.progress == {}
@@ -330,7 +331,7 @@ def test_grouping_preview_without_clustering_needs_no_model(api_client, config):
     source.write_text("A source")
     response = send(api_client, "post", "/grouping-plan/preview", {})
     assert response.status_code == 202
-    run_attempt(job_queue.claim_next_job())
+    run_attempt(build_runs.claim_next_run())
     job = BuildRun.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
     plan = api_client.get("/v1/grouping-plan").json()
@@ -366,8 +367,8 @@ def test_worker_retains_counts_and_marks_failed_results(api_client, monkeypatch)
         "second_brain.apps.jobs.services.job_execution.execute_job",
         lambda _: {"outcome": "failed", "reason": "Provider unavailable", "completed": 1},
     )
-    job_queue.enqueue_job("build", {})
-    job = job_queue.claim_next_job()
+    assert send(api_client, "post", "/builds", {}).status_code == 202
+    job = build_runs.claim_next_run()
     run_attempt(job)
     job.refresh_from_db()
     assert job.status == "failed"
@@ -399,7 +400,7 @@ def test_build_worker_commits_captured_version_and_leaves_newer_version_staged(
         return RunResult(0.01, RunOutcome.COMPLETED)
 
     monkeypatch.setattr("second_brain.apps.compilation.services.compiler.run_agent", agent)
-    run_attempt(job_queue.claim_next_job())
+    run_attempt(build_runs.claim_next_run())
     job = BuildRun.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
     assert job.result["outcome"] == "ok"

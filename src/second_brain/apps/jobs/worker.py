@@ -95,7 +95,8 @@ def main() -> None:
     parser.parse_args()
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "second_brain.django_config.settings.runtime")
     django.setup()
-    from second_brain.apps.jobs.services import job_progress, job_queue
+    from second_brain.apps.compilation.services import build_runs
+    from second_brain.apps.jobs.services import job_progress
     from second_brain.apps.wiki.services.index_watching import (
         SCAN_INTERVAL_SECONDS,
         WikiIndexWatcher,
@@ -118,13 +119,13 @@ def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: job_progress.request_shutdown())
     signal.signal(signal.SIGINT, lambda *_: job_progress.request_shutdown())
     with vault_lock("worker-build", blocking=False):
-        job_queue.recover_jobs()
+        build_runs.recover_runs()
         index = WikiIndexWatcher()
         paths = get_vault_paths()
         next_scan = 0.0
         while not job_progress._shutdown:
             close_old_connections()
-            job = job_queue.claim_next_job()
+            job = build_runs.claim_next_run()
             if job is not None:
                 run_attempt(job)
                 continue

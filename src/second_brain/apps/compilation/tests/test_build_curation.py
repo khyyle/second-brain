@@ -6,8 +6,8 @@ import pytest
 
 from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
+from second_brain.apps.compilation.services.build_runs import claim_next_run
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.jobs.services.job_queue import claim_next_job
 from second_brain.apps.jobs.worker import run_attempt
 
 
@@ -55,7 +55,7 @@ def test_completed_job_cleans_only_unchanged_curation(
         row = Manifest().record_pending(drop, "chatgpt")
         row.status = "processing"
         row.save(update_fields=["status"])
-    run_attempt(claim_next_job())
+    run_attempt(claim_next_run())
 
     job = BuildRun.objects.get(pk=response.json()["id"])
     assert job.status == "succeeded", job.error
@@ -77,7 +77,7 @@ def test_planning_and_failed_jobs_preserve_curation(api_client, curation, monkey
         "/v1/builds", data={"dry_run": dry_run}, content_type="application/json"
     )
     assert response.status_code == 202
-    run_attempt(claim_next_job())
+    run_attempt(claim_next_run())
     job = BuildRun.objects.get(pk=response.json()["id"])
     assert job.status == ("succeeded" if dry_run else "failed")
     if not dry_run:
