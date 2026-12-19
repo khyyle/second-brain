@@ -17,7 +17,11 @@ from second_brain.file_hashing import hash_file
 
 
 def managed_imports() -> QuerySet[Source]:
-    """Only drops are queue entries. Legacy external paths are provenance, not work."""
+    """
+    Return all source records whose file paths are under the active vault's drops/ directory.
+
+    This includes every ingestion status, even after the drop file has been removed.
+    """
     return Source.objects.filter(file_path__startswith=f"{get_vault_paths().drops_dir}/")
 
 

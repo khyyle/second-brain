@@ -10,10 +10,11 @@ from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Case, QuerySet, Value, When
+from django.db.models import Case, Q, QuerySet, Value, When
 from django.utils import timezone
 
 from second_brain.apps.ingestion.services.file_imports import drop_path
@@ -33,7 +34,14 @@ from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
 logger = logging.getLogger(__name__)
+
+# Only single-output text files bypass the serial PDF and chat export queue.
+IngestLane = Literal["lightweight", "standard"]
 _TEXT_SUFFIXES = (".md", ".txt", ".tex")
+# Match any text suffix. The standard lane excludes this same set of files.
+_LIGHTWEIGHT_FILES = Q()
+for _suffix in _TEXT_SUFFIXES:
+    _LIGHTWEIGHT_FILES |= Q(file_path__iendswith=_suffix)
 
 
 @dataclass(frozen=True)
@@ -73,6 +81,7 @@ def _publish(parsed: _Parsed, stage: Path, lane: str, vault: Path, undo: ExitSta
             decision="skip", raw_path__startswith=f"{lane}/"
         ).values_list("raw_path", flat=True)
     )
+    # An export can list the same output more than once. Move each staged file only once.
     for md in dict.fromkeys(parsed.markdown):
         if md.parent != stage or md.suffix != ".md" or Path(lane).name != lane:
             raise SecondBrainError("The parser produced an invalid output path.")
@@ -119,16 +128,22 @@ def recover_files(vault: Path, *, respawn: bool) -> None:
     vault: Path
         Vault containing the raw sources and parse attempts.
     respawn: bool
-        Mark in-progress imports as failed if True, or return them to the queue
-        if False. Marking them failed prevents a crash loop on the same input.
+        On a supervisor restart, fail the interrupted standard input to prevent
+        a crash loop. Retry any text file interrupted alongside it. A lone
+        interrupted file fails on respawn; a clean restart requeues everything.
 
     Notes
     -----
     Recovery needs exclusive access to the ingestion queue because it treats
     every in-progress parse as abandoned.
     """
-    with vault_lock("imports"):
-        managed_imports().filter(status="processing").update(
+    with vault_lock("imports"), transaction.atomic():
+        interrupted = managed_imports().filter(status="processing")
+        if respawn and interrupted.exclude(_LIGHTWEIGHT_FILES).exists():
+            interrupted.filter(_LIGHTWEIGHT_FILES).update(
+                status="pending", error=None, updated_at=timezone.now()
+            )
+        interrupted.update(
             status="failed" if respawn else "pending",
             error="The parser stopped unexpectedly while reading this file." if respawn else None,
             updated_at=timezone.now(),
@@ -141,21 +156,49 @@ def recover_files(vault: Path, *, respawn: bool) -> None:
                     files.move(skipped, active)
             except (OSError, LibraryError) as exc:
                 logger.warning("Could not restore interrupted skip for %s: %s", rel, exc)
+    # A crash can bypass TemporaryDirectory cleanup. With both lanes stopped,
+    # only abandoned attempts remain. Leave symlinks and unrelated files alone.
     for stage in _scratch(vault).glob("attempt-*"):
         if not stage.is_symlink() and stage.is_dir():
             shutil.rmtree(stage)
 
 
-def _claim_next() -> Source | None:
-    priority = Case(
-        When(file_path__iendswith=".json", then=Value(0)),
-        *(When(file_path__iendswith=suffix, then=Value(1)) for suffix in _TEXT_SUFFIXES),
-        default=Value(2),
-    )
+def _conflicts_with_active_parse(row: Source) -> bool:
+    """Serialize identical inputs and direct drops that can publish to the same path."""
+    path = Path(row.pk)
+    for active in managed_imports().filter(status="processing"):
+        # Deduplication can only reuse the other lane's output after it publishes.
+        if active.sha256 == row.sha256:
+            return True
+        other = Path(active.pk)
+        # An export's conversation names aren't known until it finishes parsing.
+        if path.suffix.lower() == ".json" and active.source_type == "chatgpt":
+            return True
+        if other.suffix.lower() == ".json" and row.source_type == "chatgpt":
+            return True
+        if row.source_type == active.source_type and path.stem.casefold() == other.stem.casefold():
+            return True
+    return False
+
+
+def _claim_next(lane: IngestLane | None = None) -> Source | None:
+    """Claim the head of the lane unless it conflicts with an in-flight file."""
+    # SQLite's IMMEDIATE transaction keeps the conflict check and claim together.
     with transaction.atomic():
         pending = managed_imports().filter(status="pending")
-        row = pending.order_by(priority, "updated_at", "pk").first()
-        if row is None:
+        if lane == "lightweight":
+            pending = pending.filter(_LIGHTWEIGHT_FILES).order_by("updated_at", "pk")
+        else:
+            if lane == "standard":
+                pending = pending.exclude(_LIGHTWEIGHT_FILES)
+            priority = Case(
+                When(file_path__iendswith=".json", then=Value(0)),
+                When(_LIGHTWEIGHT_FILES, then=Value(1)),
+                default=Value(2),
+            )
+            pending = pending.order_by(priority, "updated_at", "pk")
+        row = pending.first()
+        if row is None or _conflicts_with_active_parse(row):
             return None
         row.updated_at = timezone.now()
         claimed = pending.filter(pk=row.pk).update(
@@ -242,6 +285,7 @@ def process_next_file(
     *,
     on_publish: Callable[[], None] | None = None,
     parse_context: Callable[[], AbstractContextManager] = nullcontext,
+    lane: IngestLane | None = None,
 ) -> bool:
     """Claim and attempt one pending drop; return False only when no work was claimed.
 
@@ -254,8 +298,10 @@ def process_next_file(
     parse_context: Callable
         Factory for a context manager that wraps parsing only. Publication
         and database updates happen outside this context.
+    lane: IngestLane | None
+        Restrict claims to one worker lane, or drain all file types in priority order.
     """
-    row = _claim_next()
+    row = _claim_next(lane)
     if row is None:
         return False
     path = Path(row.pk)
@@ -279,17 +325,19 @@ def process_next_file(
                     _discard_consumed(path, before, config)
                     return True
 
-        lane = "chatgpt" if path.suffix.lower() == ".json" else source_name(path, config)
+        output_lane = "chatgpt" if path.suffix.lower() == ".json" else source_name(path, config)
+        # Private output lets both lanes parse concurrently without holding the imports lock.
         with TemporaryDirectory(prefix="attempt-", dir=_scratch(config.data_dir)) as temp:
             stage = Path(temp) / "output"
             with parse_context():
                 parsed = _parse(path, stage, config, row.source_type)
+            # The drop may have been replaced while we parsed. Check again before publishing.
             with vault_lock("imports"), vault_lock("raw-sources"):
                 if _current_input(row, claim, before) is None:
                     return True
                 with ExitStack() as undo:
                     with transaction.atomic(durable=True):
-                        output = _publish(parsed, stage, lane, config.data_dir, undo)
+                        output = _publish(parsed, stage, output_lane, config.data_dir, undo)
                         # A large export can take time to publish. Finder writers do not
                         # acquire our locks: roll back if the input changed during the moves.
                         if _version(drop_path(row.pk)) != before:
@@ -311,7 +359,7 @@ def process_next_file(
         logger.exception("Failed to ingest %s", path)
         reason = CRASH_REASON
     else:
-        if on_publish is not None and lane in config.triage.sources:
+        if on_publish is not None and output_lane in config.triage.sources:
             on_publish()
         return True
     with vault_lock("imports"):

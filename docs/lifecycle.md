@@ -33,7 +33,7 @@ If the worker is killed in the middle of a build unit, its uncommitted changes m
 
 ## Upgrading from ingest jobs
 
-The database migration removes old ingest and index **job history**, not the source records, staged Markdown, or build and preview attempts. On startup the parse worker picks up pending copies and retries files left processing at the previous app exit. If a parser process crashes while the app stays open, only its current file is marked failed; Retry is explicit so a bad PDF cannot repeatedly crash the queue.
+The database migration removes old ingest and index **job history**, not the source records, staged Markdown, or build and preview attempts. On startup the parse worker picks up pending copies and retries files left processing at the previous app exit. If ingestion crashes while the app stays open, the interrupted PDF or chat export is marked failed rather than automatically retried. Any text file being processed alongside it returns to the queue.
 
 For API clients, `POST /imports` now returns `{files}` without a job ID. Read `GET /imports` for outcomes and use `POST /imports/retry` with `{"file_path": "…"}` to retry one failed file. `/ingestion/runs` and the ingest job lane no longer exist. `/jobs` reports builds and previews; `lane`, `heartbeat_at` and `retry_of` are no longer in its response.
 

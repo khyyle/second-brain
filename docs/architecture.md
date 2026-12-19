@@ -126,7 +126,7 @@ Everything sits under the vault root, `~/second-brain/`:
 
 `manifest.db` and `search.db` are detailed in [wiki structure](wiki-structure.md#the-two-databases).
 
-An input file's manifest row is its queue entry. The parse worker takes one `pending` file at a time: chat exports first, then text files, then PDFs. A separate thread asks the generation server to triage published chats while parsing continues. Neither stage requires an ingest job. A failed file stays visible with its own reason and Retry; it does not hold up the files behind it.
+An input file's manifest row is its queue entry. Text files can be ingested while a PDF or chat export is processing. Pending chat exports take priority over PDFs. Triage can classify published chats while ingestion continues. A failed file stays visible with its own reason and Retry.
 
 Each build or grouping preview creates a `BuildRun` in the compilation app. The compilation worker runs these requests one at a time. The CLI and desktop app use `/jobs` to inspect a run or stop it. Quitting interrupts the build rather than starting more provider work without asking.
 

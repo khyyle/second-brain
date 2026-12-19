@@ -196,6 +196,47 @@ def _queue_export(config):
     )
 
 
+def test_lanes_claim_only_their_own_files_in_order(config):
+    pdf = _queue(config, "paper.pdf", "not a pdf")
+    notes = [_queue(config, f"{ext}-note.{ext}", ext) for ext in ("TeX", "txt", "md")]
+    _queue_export(config)
+
+    assert process_next_file(config, lane="standard")
+    assert (config.raw_dir / "chatgpt/hello-123.md").exists()
+    assert pdf.exists() and all(note.exists() for note in notes)
+    for note in notes:
+        assert process_next_file(config, lane="lightweight")
+        assert not note.exists()
+    assert not process_next_file(config, lane="lightweight")
+    assert pdf.exists()
+    assert process_next_file(config, lane="standard")
+    assert Source.objects.get(pk=str(pdf)).status == "failed"
+    _queue(config, "late.md", "late")
+    assert not process_next_file(config, lane="standard")
+
+
+@pytest.mark.parametrize("name, content", [("other.txt", "same bytes"), ("paper.md", "new text")])
+def test_lightweight_claim_waits_for_the_same_hash_or_output(config, name, content):
+    paper = _queue(config, "paper.pdf", "same bytes")
+    Source.objects.filter(pk=str(paper)).update(status="processing")
+    note = _queue(config, name, content)
+    assert not process_next_file(config, lane="lightweight")
+    assert Source.objects.get(pk=str(note)).status == "pending"
+    Source.objects.filter(pk=str(paper)).update(status="failed")
+    assert process_next_file(config, lane="lightweight")
+    assert Source.objects.get(pk=str(note)).status == "complete"
+
+
+def test_respawn_requeues_text_that_was_in_flight_with_a_pdf(config):
+    pdf = _queue(config, "paper.pdf", "crashed")
+    note = _queue(config, "note.md", "interrupted")
+    Source.objects.filter(pk__in=[str(pdf), str(note)]).update(status="processing")
+    recover_files(config.data_dir, respawn=True)
+    assert Source.objects.get(pk=str(pdf)).status == "failed"
+    assert process_next_file(config, lane="lightweight")
+    assert (config.raw_dir / "documents/note.md").is_file()
+
+
 @pytest.mark.parametrize("resurfaced", [False, True])
 def test_reimport_honors_skip_even_after_build_purged_holding(config, triage_store, resurfaced):
     rel = "chatgpt/hello-123.md"
