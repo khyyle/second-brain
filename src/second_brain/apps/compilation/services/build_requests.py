@@ -26,7 +26,9 @@ from second_brain.django_config.vault_storage import atomic_write, vault_lock
 
 def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = False) -> BuildRun:
     """
-    Freeze eligible Markdown bytes, preferences, and reviewed grouping before enqueueing.
+    Capture eligible Markdown and preferences before queuing a build or preview.
+
+    Builds and dry runs use the reviewed grouping. A preview starts from scratch.
 
     Parameters
     ----------
@@ -60,24 +62,20 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
         root.mkdir(parents=True, mode=0o700)
         try:
             sources = get_staging(config, full=full).ready
+            payload = {"full": full, "dry_run": dry_run, "sources": sources}
             if sources and not dry_run and not preview:
                 async_to_sync(model_selection.chosen_model)(
                     config.compilation.provider, config.compilation.model
                 )
-            hashes = copy_sources(config.data_dir, root, sources)
-            units = clustering.reconcile_work_units(config.data_dir, sources)
+                payload["curation_version"] = capture_curation_version()
+            if not preview:
+                payload["work_units"] = clustering.reconcile_work_units(config.data_dir, sources)
+            payload["hashes"] = copy_sources(config.data_dir, root, sources)
             return BuildRun.objects.create(
                 id=run_id,
                 kind="preview" if preview else "build",
                 config_snapshot=preferences,
-                payload={
-                    "full": full,
-                    "dry_run": dry_run,
-                    "sources": sources,
-                    "hashes": hashes,
-                    "work_units": units,
-                    "curation_version": capture_curation_version(),
-                },
+                payload=payload,
             )
         except BaseException:
             discard_snapshot(run_id)

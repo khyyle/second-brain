@@ -105,6 +105,18 @@ def test_local_planning_needs_no_login(api_client, staged_document, login, route
     )
 
 
+def test_new_preview_can_replace_an_unusable_grouping(api_client, config, staged_document):
+    (config.data_dir / CLUSTERS_FILENAME).write_text(json.dumps({"groups": [{}]}))
+    response = api_client.post(
+        "/v1/grouping-plan/preview", data={}, content_type="application/json"
+    )
+    assert response.status_code == 202
+    run_attempt(claim_next_run())
+
+    plan = api_client.get("/v1/grouping-plan").json()
+    assert plan["groups"][0]["members"][0]["rel"] == "documents/notes.md"
+
+
 def test_build_uses_the_displayed_staged_set_after_turning_off_triage(
     api_client, config, staged_document, triage_store
 ):
