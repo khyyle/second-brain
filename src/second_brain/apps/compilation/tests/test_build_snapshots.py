@@ -10,7 +10,7 @@ from django.db import transaction
 from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services import build_runs
 from second_brain.apps.compilation.services.build_requests import request_build
-from second_brain.apps.jobs.worker import run_attempt
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.pipeline_config import PipelineConfig
 
 

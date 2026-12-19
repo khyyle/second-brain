@@ -1,6 +1,10 @@
 """Progress on the build and grouping preview shown by the desktop."""
 
-from second_brain.apps.jobs.services.job_progress import finish_progress, now_iso, update_progress
+from second_brain.apps.compilation.services.build_progress import (
+    finish_progress,
+    now_iso,
+    update_progress,
+)
 
 
 def test_completed_build_progress_keeps_the_last_sources(read_job_progress) -> None:

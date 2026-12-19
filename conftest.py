@@ -115,16 +115,16 @@ def job_factory(transactional_db):
 @pytest.fixture
 def active_job(job_factory):
     """Bind worker progress to a real job and always clear process-local worker state."""
-    from second_brain.apps.jobs.services import job_progress
+    from second_brain.apps.compilation.services import build_progress
 
     job = job_factory(status="running")
-    job_progress.bind_job(job.pk)
-    job_progress._shutdown = False
+    build_progress.bind_run(job.pk)
+    build_progress._shutdown = False
     try:
         yield job
     finally:
-        job_progress.bind_job(None)
-        job_progress._shutdown = False
+        build_progress.bind_run(None)
+        build_progress._shutdown = False
 
 
 @pytest.fixture

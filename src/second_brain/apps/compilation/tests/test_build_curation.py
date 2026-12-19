@@ -7,8 +7,8 @@ import pytest
 from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
 from second_brain.apps.compilation.services.build_runs import claim_next_run
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.apps.jobs.worker import run_attempt
 
 
 @pytest.fixture

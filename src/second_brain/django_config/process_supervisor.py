@@ -1,4 +1,4 @@
-"""Own the job and model subprocesses for the backend lifetime."""
+"""Own the ingestion, compilation and inference workers for the backend lifetime."""
 
 from __future__ import annotations
 
@@ -21,9 +21,9 @@ SHUTDOWN_TIMEOUT_SECONDS = 10
 
 @contextmanager
 def supervised_processes() -> Iterator[None]:
-    """Start job and inference workers; stop them when the launcher exits.
+    """Start the workers and stop them when the launcher exits.
 
-    Job workers restart after a crash. Model workers restart independently, at most
+    Ingestion and compilation restart after a crash. Model workers restart at most
     once every thirty seconds. Context exit terminates children, then kills and
     reaps any that remain after the shared shutdown deadline.
 
@@ -38,7 +38,7 @@ def supervised_processes() -> Iterator[None]:
     thread = None
     commands = {
         "ingest": ("second_brain.apps.ingestion.worker",),
-        "build": ("second_brain.apps.jobs.worker", "build"),
+        "build": ("second_brain.apps.compilation.worker",),
         "generation": ("second_brain.apps.inference.worker", "generation"),
         "embedding": ("second_brain.apps.inference.worker", "embedding"),
     }

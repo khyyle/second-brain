@@ -275,7 +275,10 @@ def run_agent(
         Accumulated cost, outcome, reason, and wiki changes. Edits remain uncommitted
         in the working tree.
     """
-    from second_brain.apps.jobs.services.job_progress import stop_requested, update_progress
+    from second_brain.apps.compilation.services.build_progress import (
+        stop_requested,
+        update_progress,
+    )
 
     executor = _create_executor(config, sources)
     context, source_tokens = _prepare_request(config, sources)

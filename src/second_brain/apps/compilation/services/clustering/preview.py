@@ -198,17 +198,17 @@ def build_preview(
 
 def run_preview(config: PipelineConfig, sources: list[str]) -> dict[str, int]:
     """Group the captured inputs and replace the saved preview unless stopped."""
-    from second_brain.apps.jobs.services import job_progress
+    from second_brain.apps.compilation.services import build_progress
 
-    started = job_progress.now_iso()
+    started = build_progress.now_iso()
 
     def progress(done: int, total: int) -> None:
-        job_progress.update_progress(
+        build_progress.update_progress(
             phase="grouping", current=done, total=total, started_at=started
         )
 
     artifact = build_preview(config, progress, sources=sources)
-    if not job_progress.stop_requested():
+    if not build_progress.stop_requested():
         with vault_lock("grouping"):
             atomic_write(config.data_dir / CLUSTERS_FILENAME, json.dumps(artifact))
             (config.data_dir / OVERRIDES_FILENAME).unlink(missing_ok=True)

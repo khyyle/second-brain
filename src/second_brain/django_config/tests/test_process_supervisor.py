@@ -101,7 +101,7 @@ def test_shutdown_kills_worker_that_does_not_stop(supervisor):
     assert child.wait.call_count == 2
 
 
-def test_initial_launch_starts_file_job_and_model_workers(supervisor, monkeypatch):
+def test_initial_launch_starts_ingestion_compilation_and_model_workers(supervisor, monkeypatch):
     monkeypatch.setenv("SECOND_BRAIN_INGEST_RESPAWN", "1")
     with process_supervisor.supervised_processes():
         launches = supervisor.popen.call_args_list
@@ -110,7 +110,7 @@ def test_initial_launch_starts_file_job_and_model_workers(supervisor, monkeypatc
         )
         assert [launch.args[0][2:] for launch in launches] == [
             ["second_brain.apps.ingestion.worker"],
-            ["second_brain.apps.jobs.worker", "build"],
+            ["second_brain.apps.compilation.worker"],
             ["second_brain.apps.inference.worker", "generation"],
             ["second_brain.apps.inference.worker", "embedding"],
         ]

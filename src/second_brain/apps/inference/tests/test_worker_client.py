@@ -350,9 +350,8 @@ def test_each_request_reads_current_port_and_credentials(
 def test_expected_inference_failure_is_saved_as_the_job_error(
     worker_http: Mock, job_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from second_brain.apps.compilation import worker as build_worker
     from second_brain.apps.compilation.models import BuildRun
-    from second_brain.apps.jobs import worker as job_worker
-    from second_brain.apps.jobs.services import job_execution
 
     worker_http.post.side_effect = httpx.ConnectError("Private connection details")
 
@@ -360,9 +359,9 @@ def test_expected_inference_failure_is_saved_as_the_job_error(
         worker_client.generate_json("Prompt", max_tokens=80)
         return {}
 
-    monkeypatch.setattr(job_execution, "execute_job", execute)
+    monkeypatch.setattr(build_worker, "_execute_run", execute)
     job = job_factory(status=BuildRun.Status.RUNNING)
-    job_worker.run_attempt(job)
+    build_worker.run_attempt(job)
     job.refresh_from_db()
 
     assert job.status == BuildRun.Status.FAILED

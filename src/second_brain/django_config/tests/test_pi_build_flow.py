@@ -11,7 +11,7 @@ from django.test import AsyncClient
 
 from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_runs import claim_next_run
-from second_brain.apps.jobs.worker import run_attempt
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.cloud_llm.pi import pi_helper
 from second_brain.pipeline_config import PipelineConfig
 

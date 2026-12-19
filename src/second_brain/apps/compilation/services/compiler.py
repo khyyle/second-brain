@@ -10,6 +10,7 @@ from typing import assert_never
 
 from asgiref.sync import async_to_sync
 
+from second_brain.apps.compilation.outcomes import StageOutcome
 from second_brain.apps.compilation.services.agent.loop import (
     READING_SOURCES_ACTIVITY,
     RunOutcome,
@@ -28,13 +29,12 @@ from second_brain.apps.compilation.services.clustering.planning import (
 )
 from second_brain.apps.compilation.services.staging import find_new_sources
 from second_brain.apps.ingestion.services.triage.skipped import purge_skipped
-from second_brain.apps.jobs.outcomes import CRASH_REASON, StageOutcome
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.wiki.services.git_history import WikiRepoError, _git
 from second_brain.apps.wiki.services.wiki_structure import rebuild_structure
 from second_brain.django_config.paths import VaultPaths
 from second_brain.django_config.vault_storage import atomic_write
-from second_brain.errors import SecondBrainError
+from second_brain.errors import CRASH_REASON, SecondBrainError
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
@@ -137,7 +137,7 @@ def _outcome_fields(
 @contextmanager
 def _build_progress() -> Iterator[None]:
     """Mark progress idle on exit, including cancellation or a failed conversation."""
-    from second_brain.apps.jobs.services.job_progress import finish_progress
+    from second_brain.apps.compilation.services.build_progress import finish_progress
 
     try:
         yield
@@ -173,7 +173,7 @@ def _run_unit(
     RunResult
         Conversation outcome, including an explicit stop or unexpected failure.
     """
-    from second_brain.apps.jobs.services.job_progress import (
+    from second_brain.apps.compilation.services.build_progress import (
         now_iso,
         stop_requested,
         update_progress,
@@ -249,7 +249,7 @@ def _compile_work_units(
     dict
         Completed source count, build outcome, reason, and remaining counts.
     """
-    from second_brain.apps.jobs.services.job_progress import stop_requested
+    from second_brain.apps.compilation.services.build_progress import stop_requested
 
     compiled_count = 0
     deferred_count = 0
@@ -428,7 +428,7 @@ def run_compilation(
     if dry_run:
         logger.info("[dry-run] Would compile: %s", new_sources)
     else:
-        from second_brain.apps.jobs.services.job_progress import now_iso
+        from second_brain.apps.compilation.services.build_progress import now_iso
 
         logger.info("Compiling %d worthwhile sources", len(new_sources))
         # The login or its models can change after the build was queued.

@@ -11,10 +11,10 @@ from numpy.typing import NDArray
 from second_brain.apps.compilation.models import BuildRun
 from second_brain.apps.compilation.services.build_requests import request_build
 from second_brain.apps.compilation.services.build_runs import claim_next_run
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL
 from second_brain.apps.inference.services.worker_client import EmbeddingRole
 from second_brain.apps.inference.services.worker_status import WorkerStatus, write_worker_status
-from second_brain.apps.jobs.worker import run_attempt
 from second_brain.apps.wiki.services import index_watching
 from second_brain.apps.wiki.services.index_watching import WikiIndexWatcher
 from second_brain.apps.wiki.services.search_index import SearchIndex

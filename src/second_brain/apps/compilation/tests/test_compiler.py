@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from second_brain.apps.compilation.outcomes import StageOutcome
 from second_brain.apps.compilation.services import compiler
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
 from second_brain.apps.compilation.services.build_log import BUILD_LOG_FILENAME
@@ -21,11 +22,11 @@ from second_brain.apps.compilation.tests.fakes import (
     tool_use,
 )
 from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
-from second_brain.apps.jobs.outcomes import CRASH_REASON, StageOutcome
 from second_brain.apps.preferences.services.agent_provider import model_selection
 from second_brain.apps.wiki.services.git_history import commit_all
 from second_brain.apps.wiki.services.wiki_structure import serialize_page
 from second_brain.django_config.errors import DependencyError
+from second_brain.errors import CRASH_REASON
 from second_brain.pipeline_config import CompilationConfig, PipelineConfig, TriageConfig
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("connected_model")]
@@ -462,7 +463,7 @@ def test_stop_before_first_unit_is_stopped(
     monkeypatch.setattr(compiler, "rebuild_structure", lambda *_: {})
     monkeypatch.setattr(compiler, "_git_commit", lambda *_: None)
     monkeypatch.setattr(
-        "second_brain.apps.jobs.services.job_progress.stop_requested", lambda: True
+        "second_brain.apps.compilation.services.build_progress.stop_requested", lambda: True
     )
 
     def fail_if_called(*_args, **_kwargs):

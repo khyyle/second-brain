@@ -1,4 +1,6 @@
-"""Base class for failures this pipeline expects and can explain"""
+"""Public error messages and expected pipeline failures."""
+
+CRASH_REASON = "An unexpected error occurred. For details, see the backend logs."
 
 
 class SecondBrainError(Exception):

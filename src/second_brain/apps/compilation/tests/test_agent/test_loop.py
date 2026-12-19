@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from second_brain.apps.compilation.services import build_progress
 from second_brain.apps.compilation.services.agent import loop
 from second_brain.apps.compilation.services.agent.loop import RunOutcome, RunResult
 from second_brain.apps.compilation.tests.fakes import (
@@ -17,7 +18,6 @@ from second_brain.apps.compilation.tests.fakes import (
     tool_use,
 )
 from second_brain.apps.inference.errors import InferenceUnavailableError
-from second_brain.apps.jobs.services import job_progress
 from second_brain.apps.wiki.services.assistant_tools import WikiTools
 from second_brain.apps.wiki.services.topic_schema import register_domains, write_default_schema
 from second_brain.apps.wiki.services.wiki_structure import serialize_page
@@ -296,7 +296,7 @@ def test_stop_ends_a_turn_in_flight_and_skips_the_tools_that_have_not_run(
 ) -> None:
     config = _make_config(tmp_path)
     stopped = False
-    monkeypatch.setattr(job_progress, "stop_requested", lambda: stopped)
+    monkeypatch.setattr(build_progress, "stop_requested", lambda: stopped)
     first = tool_call("write_page", {**PAGE, "domains": ["physics"]}, "first")
     second = tool_call("write_page", {**PAGE, "title": "Heat", "domains": ["physics"]}, "second")
 

@@ -1,8 +1,6 @@
-"""Outcome vocabulary shared by compilation and its durable job results."""
+"""Compilation outcomes retained on the run alongside counts and costs."""
 
 from enum import Enum
-
-CRASH_REASON = "An unexpected error occurred. For details, see the backend logs."
 
 
 class StageOutcome(Enum):

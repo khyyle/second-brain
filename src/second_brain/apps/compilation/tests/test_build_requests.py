@@ -9,7 +9,7 @@ from second_brain.apps.compilation.schemas import JobOut
 from second_brain.apps.compilation.services.build_records import BuildStore
 from second_brain.apps.compilation.services.build_runs import claim_next_run
 from second_brain.apps.compilation.services.clustering.preview import CLUSTERS_FILENAME
-from second_brain.apps.jobs.worker import run_attempt
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.preferences.services.user_settings import update_preferences
 from second_brain.cloud_llm.pi import pi_helper
 from second_brain.file_hashing import hash_file

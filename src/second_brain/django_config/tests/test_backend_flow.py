@@ -11,13 +11,12 @@ from django.test import Client
 from numpy.typing import NDArray
 
 from second_brain.apps.compilation.models import BuildRun
-from second_brain.apps.compilation.services import build_runs
+from second_brain.apps.compilation.services import build_progress, build_runs
+from second_brain.apps.compilation.worker import run_attempt
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL, ModelPurpose
 from second_brain.apps.inference.errors import InferenceServerOfflineError
 from second_brain.apps.inference.services.worker_client import EmbeddingRole
 from second_brain.apps.ingestion.services.file_ingestion import process_next_file
-from second_brain.apps.jobs.services import job_progress
-from second_brain.apps.jobs.worker import run_attempt
 from second_brain.apps.library.models import Source
 from second_brain.apps.preferences.services.user_settings import get_preferences
 from second_brain.apps.wiki.services.index_watching import WikiIndexWatcher
@@ -294,18 +293,18 @@ def test_progress_and_cancellation_are_attempt_scoped(api_client, job_factory):
     first = job_factory(kind="build", status="running")
     second = job_factory(kind="preview", status="queued")
     try:
-        job_progress.bind_job(first.pk)
-        job_progress.update_progress(
-            phase="compile", current=1, total=4, started_at=job_progress.now_iso()
+        build_progress.bind_run(first.pk)
+        build_progress.update_progress(
+            phase="compile", current=1, total=4, started_at=build_progress.now_iso()
         )
         build_runs.cancel(second.pk)
-        assert not job_progress.stop_requested()
+        assert not build_progress.stop_requested()
         build_runs.cancel(first.pk)
-        assert job_progress.stop_requested()
+        assert build_progress.stop_requested()
         second.refresh_from_db()
         assert second.progress == {}
     finally:
-        job_progress.bind_job(None)
+        build_progress.bind_run(None)
 
 
 def test_wiki_read_domain_edit_search_and_history(api_client, config):
@@ -364,7 +363,7 @@ def test_wiki_edit_rejects_a_concurrent_writer(api_client, config):
 
 def test_worker_retains_counts_and_marks_failed_results(api_client, monkeypatch):
     monkeypatch.setattr(
-        "second_brain.apps.jobs.services.job_execution.execute_job",
+        "second_brain.apps.compilation.worker._execute_run",
         lambda _: {"outcome": "failed", "reason": "Provider unavailable", "completed": 1},
     )
     assert send(api_client, "post", "/builds", {}).status_code == 202

@@ -20,7 +20,6 @@ from second_brain.apps.ingestion.services.file_imports import drop_path
 from second_brain.apps.ingestion.services.source_manifest import Manifest, managed_imports
 from second_brain.apps.ingestion.services.source_staging import source_name
 from second_brain.apps.ingestion.services.triage.skipped import unconfirmed_skips
-from second_brain.apps.jobs.outcomes import CRASH_REASON
 from second_brain.apps.library.errors import LibraryError
 from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.apps.library.services.source_files import (
@@ -29,7 +28,7 @@ from second_brain.apps.library.services.source_files import (
     source_locations,
 )
 from second_brain.django_config.vault_storage import vault_lock
-from second_brain.errors import SecondBrainError
+from second_brain.errors import CRASH_REASON, SecondBrainError
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
