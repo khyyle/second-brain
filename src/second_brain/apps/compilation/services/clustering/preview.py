@@ -9,9 +9,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from second_brain.apps.compilation.services.clustering import get_clusterer
-from second_brain.apps.compilation.services.clustering.sources import cluster_scoped_sources
+from second_brain.apps.compilation.services.clustering.planning import group_sources
 from second_brain.apps.preferences.services.agent_provider.model_selection import ModelPrice
+from second_brain.django_config.vault_storage import atomic_write, vault_lock
 from second_brain.pipeline_config import PipelineConfig
 
 logger = logging.getLogger(__name__)
@@ -171,18 +171,7 @@ def build_preview(
         each with a stable id, representative title, and members.
     """
     staged = _staged_sources(config) if sources is None else sources
-    if config.clustering.enabled:
-        clusters = cluster_scoped_sources(
-            staged,
-            config.raw_dir,
-            get_clusterer(config.clustering),
-            config.clustering.sources,
-            signature_chars=config.clustering.signature_chars,
-            progress=progress,
-        )
-
-    else:
-        clusters = [[source] for source in staged]
+    clusters = group_sources(config, staged, progress)
 
     groups: list[dict] = []
     for members in clusters:
@@ -205,6 +194,25 @@ def build_preview(
         "group_count": len(groups),
         "groups": groups,
     }
+
+
+def run_preview(config: PipelineConfig, sources: list[str]) -> dict[str, int]:
+    """Group the captured inputs and replace the saved preview unless stopped."""
+    from second_brain.apps.jobs.services import job_progress
+
+    started = job_progress.now_iso()
+
+    def progress(done: int, total: int) -> None:
+        job_progress.update_progress(
+            phase="grouping", current=done, total=total, started_at=started
+        )
+
+    artifact = build_preview(config, progress, sources=sources)
+    if not job_progress.stop_requested():
+        with vault_lock("grouping"):
+            atomic_write(config.data_dir / CLUSTERS_FILENAME, json.dumps(artifact))
+            (config.data_dir / OVERRIDES_FILENAME).unlink(missing_ok=True)
+    return {"source_count": artifact["source_count"], "group_count": artifact["group_count"]}
 
 
 def load_preview(data_dir: Path) -> dict | None:

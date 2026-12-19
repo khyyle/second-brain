@@ -22,6 +22,10 @@ from second_brain.apps.compilation.services.agent.loop import (
 )
 from second_brain.apps.compilation.services.build_log import record_built_pages
 from second_brain.apps.compilation.services.build_records import BuildStore
+from second_brain.apps.compilation.services.clustering.planning import (
+    group_sources,
+    split_oversized,
+)
 from second_brain.apps.compilation.services.staging import find_new_sources
 from second_brain.apps.ingestion.services.triage.skipped import purge_skipped
 from second_brain.apps.jobs.outcomes import CRASH_REASON, StageOutcome
@@ -40,37 +44,7 @@ logger = logging.getLogger(__name__)
 _INLINE_SOURCE_WINDOW_FRACTION = 0.6
 
 
-def _split_oversized(clusters: list[list[str]], max_size: int) -> list[list[str]]:
-    """Split clusters larger than ``max_size`` into bounded batches.
-
-    A single agent run stays a bounded, coherent unit, so any cluster
-    larger than the cap is divided into batches that each fit one run.
-
-    Parameters
-    ----------
-    clusters: list[list[str]]
-        Source clusters to bound.
-    max_size: int
-        Maximum number of sources per agent run.
-
-    Returns
-    -------
-    list[list[str]]
-        Work units, each with at most ``max_size`` sources.
-    """
-    units: list[list[str]] = []
-    for cluster in clusters:
-        if len(cluster) <= max_size:
-            units.append(cluster)
-            continue
-        for start in range(0, len(cluster), max_size):
-            units.append(cluster[start : start + max_size])
-    return units
-
-
-def _build_work_units(
-    config: PipelineConfig, raw_dir: Path, new_sources: list[str]
-) -> list[list[str]]:
+def _build_work_units(config: PipelineConfig, new_sources: list[str]) -> list[list[str]]:
     """Group staged sources into the per-run work units for this build.
 
     A reviewed cluster preview drives the build where each group is narrowed to the
@@ -83,39 +57,20 @@ def _build_work_units(
     ----------
     config: PipelineConfig
         Vault paths and clustering settings.
-    raw_dir: Path
-        Directory containing raw parsed source files.
     new_sources: list[str]
-        Staged source paths relative to ``raw_dir``.
+        Staged source paths relative to ``config.raw_dir``.
 
     Returns
     -------
     list[list[str]]
         Source groups, one per agent run.
     """
-    from second_brain.apps.compilation.services.clustering import (
-        cluster_scoped_sources,
-        get_clusterer,
-    )
     from second_brain.apps.compilation.services.clustering.preview import reconcile_work_units
 
-    reconciled = reconcile_work_units(config.data_dir, new_sources)
-    if reconciled is not None:
-        clusters = reconciled
-        logger.info("Using reviewed cluster preview (%d work units)", len(clusters))
-    elif config.clustering.enabled:
-        clusters = cluster_scoped_sources(
-            new_sources,
-            raw_dir,
-            get_clusterer(config.clustering),
-            config.clustering.sources,
-            signature_chars=config.clustering.signature_chars,
-        )
-        logger.info("Auto-clustered %d sources into %d groups", len(new_sources), len(clusters))
-    else:
-        clusters = [[source] for source in new_sources]
-
-    return _split_oversized(clusters, config.clustering.max_sources_per_run)
+    clusters = reconcile_work_units(config.data_dir, new_sources)
+    if clusters is None:
+        clusters = group_sources(config, new_sources)
+    return split_oversized(clusters, config.clustering.max_sources_per_run)
 
 
 def _hash_sources(raw_dir: Path, raw_paths: list[str]) -> dict[str, str]:
@@ -484,7 +439,7 @@ def run_compilation(
 
         started_at = now_iso()
         if work_units is None:
-            work_units = _build_work_units(config, raw_dir, new_sources)
+            work_units = _build_work_units(config, new_sources)
         summary = _compile_work_units(
             config,
             work_units,

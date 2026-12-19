@@ -147,8 +147,7 @@ def test_build_preview_groups_sources(tmp_path: Path, monkeypatch: pytest.Monkey
 
     # Group a+b together, c alone, without running inference.
     monkeypatch.setattr(
-        preview_mod,
-        "cluster_scoped_sources",
+        "second_brain.apps.compilation.services.clustering.planning.cluster_scoped_sources",
         lambda *args, **kwargs: [["chatgpt/a.md", "chatgpt/b.md"], ["chatgpt/c.md"]],
     )
 
@@ -159,7 +158,10 @@ def test_build_preview_groups_sources(tmp_path: Path, monkeypatch: pytest.Monkey
         ),
     )
 
-    monkeypatch.setattr(preview_mod, "get_clusterer", lambda config: object())
+    monkeypatch.setattr(
+        "second_brain.apps.compilation.services.clustering.planning.get_clusterer",
+        lambda config: object(),
+    )
     monkeypatch.setattr(
         preview_mod,
         "_staged_sources",
