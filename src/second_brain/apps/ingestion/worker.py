@@ -6,7 +6,7 @@ import os
 import signal
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import FrameType
 
 RESPAWN_ENV = "SECOND_BRAIN_INGEST_RESPAWN"
@@ -27,6 +27,7 @@ def main() -> None:
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "second_brain.django_config.settings.runtime")
     django.setup()
     from second_brain.apps.ingestion.services.file_ingestion import (
+        IngestLane,
         process_next_file,
         recover_files,
     )
@@ -37,6 +38,7 @@ def main() -> None:
 
     stop, wake = threading.Event(), threading.Event()
     stopping = parsing = False
+    lightweight_error: BaseException | None = None
     parent_pid = int(os.environ.get("SECOND_BRAIN_WORKER_PARENT_PID", os.getppid()))
 
     def request_stop(signum: int, frame: FrameType | None) -> None:
@@ -64,32 +66,62 @@ def main() -> None:
                 return
             stop.wait(1)
 
+    def run_ingestion(lane: IngestLane) -> None:
+        # Python delivers signals on the main thread. Only its parser may be interrupted.
+        parse_context = interruptible_parse if lane == "standard" else nullcontext
+        # Drain this lane one file at a time. Only wait when nothing can be claimed.
+        while not stopping and not stop.is_set():
+            close_old_connections()
+            worked = process_next_file(
+                get_pipeline_config(), on_publish=wake.set, parse_context=parse_context, lane=lane
+            )
+            if not worked and not stopping:
+                stop.wait(0.5)
+
+    def run_lightweight() -> None:
+        nonlocal lightweight_error
+        try:
+            run_ingestion("lightweight")
+        except BaseException as exc:
+            # Interrupt a blocked parser through the same safe shutdown path as the launcher.
+            lightweight_error = exc
+            os.kill(os.getpid(), signal.SIGTERM)
+        finally:
+            # Django connections are thread-local, so the main thread can't close these.
+            connections.close_all()
+
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     with vault_lock("worker-ingest", blocking=False):
         vault = get_vault_paths().data_dir
         recover_files(vault, respawn=os.environ.get(RESPAWN_ENV) == "1")
+
         triage = threading.Thread(target=run_triage, args=(stop, wake), name="triage", daemon=True)
+        lightweight = threading.Thread(target=run_lightweight, name="lightweight-ingest")
+
+        # Start background threads only after recovery has cleared abandoned work.
         triage.start()
         threading.Thread(target=watch_parent, name="launcher-watch", daemon=True).start()
+        lightweight.start()
+
+        # run the main thread, which handles standard ingestion and coordinates worker shutdown.
         try:
-            while not stopping:
-                close_old_connections()
-                worked = process_next_file(
-                    get_pipeline_config(), on_publish=wake.set, parse_context=interruptible_parse
-                )
-                if not worked and not stopping:
-                    stop.wait(0.5)
+            run_ingestion("standard")
         except _StopParsing:
             pass
         finally:
             stop.set()
             wake.set()
+
+            lightweight.join()
             if stopping:
                 recover_files(vault, respawn=False)
             triage.join(timeout=0.5)  # A blocked model request must not delay process exit.
             clear_triage_status()
             connections.close_all()
+
+        if lightweight_error is not None:
+            raise lightweight_error
 
 
 if __name__ == "__main__":
