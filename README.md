@@ -5,7 +5,7 @@
 > Supported on macOS only.
 
 <p align="center">
-  <img src="docs/images/second-brain-app.png" width="340" alt="The Second Brain menu bar app">
+  <img src="docs/images/second-brain-app.png" width="400" alt="The Second Brain menu bar app">
 </p>
 
 ## Highlights
