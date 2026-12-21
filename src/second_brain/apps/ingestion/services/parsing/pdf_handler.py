@@ -141,8 +141,8 @@ def _handwriting_pages_cached(
 ) -> tuple[list[str], CacheStats]:
     """OCR handwritten pages via the configured parser, reusing the page cache.
 
-    Reuse only pages with matching PNG bytes and OCR settings.
-    With ``manifest=None`` every page is OCR'd.
+    Reuse unchanged page images across OCR model upgrades. With
+    ``manifest=None`` every page is OCR'd.
 
     Parameters
     ----------
@@ -167,15 +167,14 @@ def _handwriting_pages_cached(
     """
     if not pages:
         return [], CacheStats(pages_total=0, pages_from_cache=0)
-    precision = config.parsing.ocr_precision
-    parser = _get_ocr(precision)
+    parser = _get_ocr(config.parsing.ocr_precision)
     lane = ParseLane.OCR.value
 
     if manifest is None:
         results = parser.parse_pages(pages)
         return results, CacheStats(pages_total=len(pages), pages_from_cache=0)
 
-    page_hashes = [p.cache_key(precision) for p in pages]
+    page_hashes = [hashlib.sha256(page.png_bytes).hexdigest() for page in pages]
     cached: list[str | None] = [
         c.raw_markdown if (c := manifest.get_cached_page(h)) is not None else None
         for h in page_hashes

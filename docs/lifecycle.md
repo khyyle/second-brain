@@ -41,7 +41,7 @@ For API clients, `POST /imports` now returns `{files}` without a job ID. Read `G
 
 **Content hashing** dedupes whole sources. Every file is hashed by its bytes, so an identical file is skipped rather than parsed again, even under a different name. Separately, the assembled Markdown is hashed so a re-export whose text is unchanged can short-circuit downstream work.
 
-**Page caching** dedupes OCR. The cache key covers both the page image and the OCR settings, including the model revision and precision. Re-exporting a notebook after editing one page changes only that page's image, so only that page is re-OCR'd; every other page is served from the cache. A page that fails to parse is never cached, so a retry re-runs it cleanly.
+**Page caching** dedupes OCR. Each PDF page is rendered to an image and hashed, and the OCR result is stored under that hash. Re-exporting a notebook after editing one page changes only that page's image, so only that page is re-OCR'd; every other page is served from the cache. A page that fails to parse is never cached, so a retry re-runs it cleanly.
 
 The page cache can be rebuilt by re-OCR, and the backend refreshes `search.db` from the wiki. Stop the backend before removing a damaged search index. Do not delete `manifest.db` to reset a cache: it also contains triage decisions, build records, and job history that cannot be reconstructed from the wiki.
 

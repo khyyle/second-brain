@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import tempfile
 from dataclasses import dataclass
@@ -33,13 +32,6 @@ class RenderedPage:
 
     page_number: int  # 1-indexed
     png_bytes: bytes
-
-    def cache_key(self, precision: OCRPrecision) -> str:
-        """Share identical pages only within the same model and transcription recipe."""
-        recipe = f"{lighton.REPOSITORY}@{lighton.REVISION}/{precision}:markdown-v1:{PROMPT}\0"
-        digest = hashlib.sha256(recipe.encode())
-        digest.update(self.png_bytes)
-        return digest.hexdigest()
 
 
 def assemble_ocr_result(

@@ -64,7 +64,7 @@ class ManifestEntry:
 
 @dataclass(frozen=True)
 class CachedPage:
-    """A previously OCR'd page and the parser that produced it."""
+    """A previously OCR'd page, keyed by the SHA-256 of its rendered PNG."""
 
     page_hash: str
     parse_lane: str
@@ -249,12 +249,12 @@ class Manifest:
         )
 
     def get_cached_page(self, page_hash: str) -> CachedPage | None:
-        """Look up a previously OCR'd page by its cache key.
+        """Look up a previously OCR'd page by its rendered-PNG hash.
 
         Parameters
         ----------
         page_hash: str
-            Digest of the OCR configuration and rendered PNG bytes.
+            SHA-256 of the page's rendered PNG bytes at ``RENDER_DPI``.
 
         Returns
         -------
@@ -279,9 +279,9 @@ class Manifest:
         Parameters
         ----------
         page_hash: str
-            Digest of the OCR configuration and rendered PNG bytes.
+            SHA-256 of the page's rendered PNG bytes.
         parse_lane: str
-            Parser used for this page.
+            Parser used for this page (e.g. `"ocr"`).
         raw_markdown: str
             Markdown extracted by the parser for this single page.
 

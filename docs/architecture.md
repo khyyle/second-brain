@@ -143,4 +143,4 @@ Model providers are reached through [Pi](https://github.com/earendil-works/pi), 
 Two layers of caching keep repeated work cheap, and both are explained in detail in [the lifecycle document](lifecycle.md):
 
 - Each source is fingerprinted by a content hash so a byte-identical file dropped again, even under a different name, is not reprocessed.
-- Each OCR cache key covers the rendered page, checkpoint revision, precision and transcription recipe. Editing one page only invalidates that page. Switching models never reuses the previous model’s output.
+- Each rendered PDF page is fingerprinted by the hash of its image, so re-exporting a notebook after editing one page only re-runs OCR on the page that actually changed.

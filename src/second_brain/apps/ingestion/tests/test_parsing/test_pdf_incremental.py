@@ -1,6 +1,5 @@
 """Exercise PDF page reuse with the real manifest and parser selection, without MLX."""
 
-import hashlib
 from pathlib import Path
 
 import pytest
@@ -78,7 +77,7 @@ def test_reexport_only_ocrs_changed_pages(
     assert not changed.content_unchanged
 
 
-def test_ocr_never_reuses_another_model_or_precision(
+def test_model_upgrade_reuses_unchanged_pages(
     config: PipelineConfig,
     manifest: Manifest,
     pdf_path: Path,
@@ -86,18 +85,20 @@ def test_ocr_never_reuses_another_model_or_precision(
     pages: list[RenderedPage],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    pages[:] = [pages[0]]
-    old_key = hashlib.sha256(pages[0].png_bytes).hexdigest()
-    manifest.put_cached_page(old_key, "chandra", "old text")
-    higher = config.model_copy(update={"parsing": ParsingConfig(ocr_precision="8bit")})
-    for settings in [config, higher, config]:
-        result = process_pdf_sync(pdf_path, config.raw_dir, settings, "ocr", manifest)
-        assert result.result.markdown == f"{settings.parsing.ocr_precision} page 1"
-    assert calls == [("4bit", 1), ("8bit", 1)]
-
-    monkeypatch.setattr(lighton, "REVISION", "different-checkpoint")
     process_pdf_sync(pdf_path, config.raw_dir, config, "ocr", manifest)
-    assert calls == [("4bit", 1), ("8bit", 1), ("4bit", 1)]
+    calls.clear()
+
+    monkeypatch.setattr(lighton, "REVISION", "new-checkpoint")
+    updated = config.model_copy(update={"parsing": ParsingConfig(ocr_precision="8bit")})
+    pages[1] = RenderedPage(2, b"edited page")
+    reexport = process_pdf_sync(pdf_path, config.raw_dir, updated, "ocr", manifest)
+
+    assert calls == [("8bit", 2)]
+    assert [block.content for block in reexport.result.blocks] == [
+        "4bit page 1",
+        "8bit page 2",
+        "4bit page 3",
+    ]
 
 
 def test_no_manifest_skips_caching(
