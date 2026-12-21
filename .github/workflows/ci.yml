@@ -35,3 +35,7 @@ jobs:
         run: make gui-test
       - name: Swift and backend integration
         run: make gui-smoke
+      - name: Build standalone app
+        run: make package
+      - name: Verify relocated app offline
+        run: make package-test

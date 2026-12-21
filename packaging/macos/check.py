@@ -1,0 +1,211 @@
+"""Exercise a moved app through its public interfaces, offline, in a disposable home."""
+
+import argparse
+import asyncio
+import json
+import os
+import plistlib
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+import pymupdf
+from huggingface_hub.constants import HF_HUB_CACHE
+from macholib.mach_o import CPU_TYPE_NAMES, LC_BUILD_VERSION, LC_RPATH, LC_VERSION_MIN_MACOSX
+from macholib.MachO import MachO
+from macholib.util import iter_platform_files
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+def check_bundle(app: Path) -> None:
+    """Reject escaping links, build-machine dependencies and incompatible native code."""
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    assert info["CFBundleIdentifier"] == "com.secondbrain.menubar"
+    assert info["CFBundleExecutable"] == "SecondBrainBar" and info["LSUIElement"]
+    assert os.access(app / "Contents/MacOS/SecondBrainBar", os.X_OK)
+    major, minor = map(int, info["LSMinimumSystemVersion"].split("."))
+    # Mach-O encodes the deployment target as 16 bits for major, 8 each for minor/patch.
+    target = (major << 16) | (minor << 8)
+    for link in app.rglob("*"):
+        if link.is_symlink():
+            assert link.resolve(strict=True).is_relative_to(app), link
+    for binary in iter_platform_files(app):
+        headers = MachO(binary).headers
+        arm = [h for h in headers if CPU_TYPE_NAMES.get(h.header.cputype) == "ARM64"]
+        assert arm, f"Missing arm64: {binary}"
+        for header in arm:
+            paths = [name for _, _, name in header.walkRelocatables()]
+            for cmd, version, data in header.commands:
+                if cmd.cmd == LC_RPATH:
+                    paths.append(data.rstrip(b"\0").decode())
+                elif cmd.cmd == LC_BUILD_VERSION:
+                    assert version.minos <= target, (binary, version)
+                elif cmd.cmd == LC_VERSION_MIN_MACOSX:
+                    assert version.version <= target, (binary, version)
+            for path in paths:
+                assert path.startswith(("@", "/System/Library/", "/usr/lib/")), (binary, path)
+
+
+async def check_mcp(home: Path, cli: Path, env: dict[str, str]) -> None:
+    """Run the actual command written to the temporary desktop client's config."""
+    config = json.loads((home / ".cursor/mcp.json").read_text())
+    entry = config["mcpServers"]["second-brain"]
+    assert entry["command"] == str(cli), entry
+    params = StdioServerParameters(**entry, env=env, cwd=home)
+    async with asyncio.timeout(30), stdio_client(params) as (reader, writer):
+        async with ClientSession(reader, writer) as session:
+            await session.initialize()
+            result = await session.call_tool("list_domains", {})
+            assert not result.isError, result
+
+
+def check_history(client: httpx.Client, vault: Path) -> None:
+    """Exercise the app's private Git, not a test-side Git installation."""
+    page = vault / "wiki/concepts/notebook.md"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text("---\ntitle: Notebook\ntype: concept\ndomains: [math]\n---\n\nA note.\n")
+    for old, new in [("math", "science"), ("science", "research")]:
+        response = client.post("/domains/rename", json={"old": old, "new": new})
+        assert response.raise_for_status().json()["changed_pages"] == 1
+    assert len(client.get("/wiki/history").raise_for_status().json()) >= 2
+    client.post("/wiki/rollback", json={"count": 1}).raise_for_status()
+    assert "science" in page.read_text() and "research" not in page.read_text()
+
+
+def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
+    """Import a note, optionally adding real layout and image-only PDF work."""
+    note = home / "Example.md"
+    note.write_text("# Example\nA standalone note.\n")
+    paths = [str(note)]
+    if models:
+        with pymupdf.open() as pdf:
+            page = pdf.new_page(width=400, height=300)
+            page.insert_text((30, 90), "The instrument recorded a signal.", fontsize=16)
+            image = page.get_pixmap(dpi=200).tobytes("png")
+            pdf.save(home / "Paper.pdf")
+        with pymupdf.open() as scan:
+            page = scan.new_page(width=400, height=300)
+            page.insert_image(page.rect, stream=image)
+            scan.save(home / "Scan.pdf")
+        paths.extend(str(home / name) for name in ("Paper.pdf", "Scan.pdf"))
+    client.post("/imports", json={"paths": paths}).raise_for_status()
+    deadline = time.monotonic() + (180 if models else 45)
+    while True:
+        rows = client.get("/imports").raise_for_status().json()
+        assert not any(row["error"] for row in rows), rows
+        if len(rows) == len(paths) and all(row["status"] == "complete" for row in rows):
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Ingestion did not complete: {rows}")
+        time.sleep(0.25)
+    raw = home / "Test Vault/raw/documents"
+    assert "standalone note" in (raw / "Example.md").read_text()
+    if models:
+        for name, lane in [("Paper", "docling"), ("Scan", "ocr")]:
+            assert json.loads((raw / f"{name}.json").read_text())["parse_lane"] == lane
+            assert "instrument recorded" in (raw / f"{name}.md").read_text(), name
+        workers = client.get("/inference/status").raise_for_status().json()["worker_statuses"]
+        for role in ("generation", "embedding"):
+            assert workers[role]["phase"] == "ready", workers
+
+
+def exercise(app: Path, home: Path, models: bool) -> None:
+    """Launch the same server command as Swift, then verify clean shutdown."""
+    cli = app / "Contents/MacOS/second-brain"
+    vault = home / "Test Vault"
+    (home / "Applications/Cursor.app").mkdir(parents=True)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    env = {
+        "HOME": str(home),
+        "PATH": str(home / "empty-path"),
+        "SECOND_BRAIN_VAULT": str(vault),
+        "SECOND_BRAIN_PORT": str(port),
+        "HF_HUB_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "HF_HUB_CACHE": HF_HUB_CACHE if models else str(home / "empty-cache"),
+    }
+    rejected = subprocess.run(
+        [cli, "-m", "json.tool", "--help"], cwd=home, env=env, capture_output=True, timeout=15
+    )
+    assert rejected.returncode != 0 and b"Unknown Second Brain process" in rejected.stderr
+    command = [cli, "-m", "second_brain.django_config.server", "--no-reload"]
+    log = home / "backend.log"
+    with log.open("wb") as output:
+        server = subprocess.Popen(
+            command,
+            env=env,
+            cwd=home,
+            start_new_session=True,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        with httpx.Client(
+            base_url=f"http://127.0.0.1:{port}/v1", trust_env=False, timeout=30
+        ) as client:
+            deadline = time.monotonic() + 30
+            while True:
+                assert server.poll() is None, "Backend exited during startup"
+                try:
+                    token = (vault / ".backend/api-token").read_text().strip()
+                    client.headers["Authorization"] = f"Bearer {token}"
+                    client.get("/jobs?limit=1").raise_for_status()
+                    break
+                except (FileNotFoundError, httpx.ConnectError):
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.2)
+            assert client.get("/providers").raise_for_status().json()
+            subprocess.run([cli, "status"], cwd=home, env=env, timeout=30, check=True)
+            client.put("/integrations/mcp/cursor").raise_for_status()
+            asyncio.run(check_mcp(home, cli, env))
+            check_imports(client, home, models)
+            check_history(client, vault)
+    except Exception:
+        print(log.read_text(errors="replace")[-6000:])
+        raise
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=25)
+        finally:
+            # This process group belongs only to the relocated backend. Clean up
+            # leaks even on failure, but don't count a forced shutdown as a pass.
+            try:
+                os.killpg(server.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                leaked = False
+            else:
+                leaked = True
+            server.wait()
+    assert not leaked, "Backend left child processes running"
+    assert server.returncode == 0, server.returncode
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--models",
+        action="store_true",
+        help="also require cached inference, Docling and LightOn models",
+    )
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="Second Brain relocation ") as folder:
+        home = Path(folder).resolve()
+        app = home / "Moved App.app"
+        subprocess.run(["ditto", "dist/Second Brain.app", app], check=True)
+        check_bundle(app)
+        exercise(app, home, args.models)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        print("Relocation, API, CLI, Pi, MCP, ingestion, Git rollback and signature passed.")
+
+
+if __name__ == "__main__":
+    main()
