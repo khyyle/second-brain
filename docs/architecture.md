@@ -38,7 +38,7 @@ Grouping can be previewed before a build or performed when the build starts. Doc
 
 ### Capture
 
-Material enters either by being dropped onto the menu bar window or copied into `~/second-brain/drops/`. The backend validates the selection and copies inputs into a drop folder, preserving originals. A ChatGPT export is detected by its usual JSON shape and routed to `drops/chatgpt/`, while other supported files go to `drops/documents/`. Any enabled watched folders are periodically scanned, and new or modified files are copied into `drops/<source name>/` for ingestion. The manifest database remembers the original path and captured hash to avoid reingesting the same unmodified file.
+Material enters either by being dropped onto the menu bar window or copied into `~/second-brain/drops/`. The backend validates the selection and copies inputs into a drop folder, preserving originals. A ChatGPT export is detected by its usual JSON shape and routed to `drops/chatgpt/`, while other supported files go to `drops/documents/`. Any enabled watched folders are periodically scanned, and new or modified files are copied into `drops/<source name>/` for ingestion.
 
 ### Ingest
 
@@ -62,13 +62,13 @@ When triage is enabled, chats awaiting a decision are left out of builds. If loc
 
 Building the wiki is the only stage that calls a hosted model and thus costs money. Two things happen here: planning, then synthesis.
 
-Planning is optional and exists to fight redundancy. Years of chats might circle the same topics (e.g. multiple conversations talking about gradient descent); compiling each of these on their own is likely to be wasteful and result in overlapping pages that would hinder the quality of the wiki. Thus, a clustering step groups related chats first so a topic can become one page instead of many. It embeds each staged chat locally and groups similar conversations. Documents compile individually by default. You can preview a grouping before spending anything, adjust it in the app, and the build honors the plan you reviewed. If automatic grouping is enabled, a build can also group chats when no reviewed plan exists.
+During planning, you can preview and adjust groups of related chats on your Mac before spending anything. A build uses the groups you reviewed or, if you enabled automatic grouping, creates them when no reviewed plan exists. Documents compile individually by default.
 
 Synthesis is done by a compilation agent: the configured model requests tools, and the compiler runs those tools and returns their results. Each agent conversation handles one document, one chat, or a group of related chats. It writes or updates wiki pages with YAML front matter (page metadata), `[[wikilinks]]`, LaTeX math, and source citations.
 
 #### Compilation agent loop
 
-The compiler supplies the full source text, writing instructions, existing domains (subject tags), and up to 30 of the most-referenced unwritten topics (names linked in the wiki that do not yet have a page). It looks up this context before each conversation, so later conversations see domains introduced by earlier ones. The model can request tools to read or search the wiki, create pages, and edit page bodies or metadata.
+The compiler supplies the full source text, writing instructions, existing domains (subject tags), and frequently linked topics that do not yet have a wiki page. It looks up this context before each conversation, so later conversations see domains introduced by earlier ones. The model can request tools to read or search the wiki, create pages, and edit page bodies or metadata.
 
 ```mermaid
 flowchart TD
@@ -84,7 +84,7 @@ flowchart TD
     tools -->|Cannot continue| rollback
 ```
 
-After the agent conversation for one document, chat, or chat group ends with a reply the provider reports as finished, the compiler records source hashes, saves a Git checkpoint (see [how the wiki is versioned](lifecycle.md#how-the-wiki-is-versioned)), and adds the changed pages to the "recently updated" list. The build repeats this loop for the next group.
+When the provider marks a conversation complete, the compiler records which sources it processed, saves a [Git checkpoint](lifecycle.md#how-the-wiki-is-versioned), and adds changed pages to the "recently updated" list. The build repeats this loop for the next document, chat, or group.
 
 At the end of the build attempt, the backend rebuilds the index, gap list, domain views, and recently-updated list from the saved wiki pages. This happens once per build attempt, including a partial or stopped build.
 
@@ -124,23 +124,10 @@ Everything sits under the vault root, `~/second-brain/`:
 └── .backend/       backend keys, locks, backups, and captured build inputs
 ```
 
-`manifest.db` and `search.db` are detailed in [wiki structure](wiki-structure.md#the-two-databases).
-
-An input file's manifest row is its queue entry. Text files can be ingested while a PDF or chat export is processing. Pending chat exports take priority over PDFs. Triage can classify published chats while ingestion continues. A failed file stays visible with its own reason and Retry.
-
-Each build or grouping preview creates a `BuildRun` in the compilation app. The compilation worker runs these requests one at a time. The CLI and desktop app use `/jobs` to inspect a run or stop it. Quitting interrupts the build rather than starting more provider work without asking.
+You can inspect or stop a build from the app or CLI. Quitting interrupts the build.
 
 Before queueing a build or grouping preview, the backend copies the selected Markdown into `.backend/jobs/<job-id>/raw/` and saves the current preferences with the run. Later edits cannot alter that attempt's inputs. The backend keeps the run record but [removes the copies](lifecycle.md#the-life-of-a-source) once the attempt ends.
-
-`.clusters.json` stores the grouping preview. `.cluster-overrides.json` stores excluded sources and groups chosen for splitting.
 
 Saving settings creates (when absent) or updates `<vault>/config.yaml`, which the backend reads preferences from. These preferences default to the values in `pipeline_config.py`. The vault location can optionally be changed via the environment variable `SECOND_BRAIN_VAULT` (see [Run locally](../CONTRIBUTING.md#run-locally)).
 
 Model providers are reached through [Pi](https://github.com/earendil-works/pi), an open-source library that handles sign-in and requests for many providers. A provider login, whether a sign-in or an API key, is saved in macOS Keychain. A build uses that login and nothing else: no environment variable or other credential stands in when it is missing. The token used to authenticate local API requests and Django's signing key are private files under `.backend/`.
-
-## Hashing and caching
-
-Two layers of caching keep repeated work cheap, and both are explained in detail in [the lifecycle document](lifecycle.md):
-
-- Each source is fingerprinted by a content hash so a byte-identical file dropped again, even under a different name, is not reprocessed.
-- Each rendered PDF page is fingerprinted by the hash of its image, so re-exporting a notebook after editing one page only re-runs OCR on the page that actually changed.

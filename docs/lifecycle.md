@@ -1,23 +1,23 @@
 # Data lifecycle and deletion
 
-This document explains what Second Brain records about a source, how hashing and caching avoid repeated work, what each kind of delete removes, and which files are safe to edit by hand. For the high-level pipeline, see [the architecture document](architecture.md).
+This document explains what Second Brain records about a source, what happens on re-import, what each kind of delete removes, and which files are safe to edit by hand. For the high-level pipeline, see [the architecture document](architecture.md).
 
 ## What gets recorded
 
-A single SQLite database, `~/second-brain/manifest.db`, records everything the pipeline knows about a source: its content hash and ingestion status, the OCR cache for rendered PDF pages, each chat's triage verdict, which sources have been compiled into the wiki, and job progress/outcomes. For table-level detail see [wiki structure](wiki-structure.md#the-two-databases).
+`~/second-brain/manifest.db` stores ingestion status, cached OCR results, chat triage decisions, and build history.
 
 The parsed Markdown lives under `~/second-brain/raw/`, the wiki under `~/second-brain/wiki/` (a git repository), and the keyword/embedding index in `~/second-brain/search.db`.
 
-When you preview a grouping, the proposed grouping is written as two JSON files in the vault root: `.clusters.json` (the groups) and `.cluster-overrides.json` (any group you split or chat you popped out). A complete build clears them if sources and grouping have not changed since submission and ingestion is idle. Otherwise, they remain for review and a later build. Re-previewing replaces them.
+Generating a new preview replaces any changes you made to the previous grouping. A complete build clears the preview if sources and groups have not changed since submission and ingestion is idle. Otherwise, it remains available for review.
 
 ## The life of a source
 
-1. A file is dropped or copied into `drops/`. Watched originals are copied into the same queue, with their original path and captured content hash recorded in the manifest. Each captured file becomes eligible on its own; upload selections are not separate processing batches.
-2. The parser writes Markdown into `raw/<source name>/`, the manifest row is marked complete with the source's content hash, and the queued copy is removed from `drops/`. Watched originals remain untouched. A failed copy stays in Ingest with its reason and Retry; automatic scans try it again only when its contents or the original change.
+1. Imported files and copies of watched files enter `drops/`. Watched originals remain untouched.
+2. The parser writes Markdown into `raw/<source name>/` and removes the queued copy from `drops/`. If parsing fails, **Ingest** shows the reason and a **Retry** button. Automatic scans retry only when the queued copy or original changes.
 3. By default, ChatGPT conversations go through triage and other documents skip this step. Triage records a Keep, Review, or Skip decision; chats marked for review are copied into `inbox/`.
 4. A build captures eligible Markdown and preferences when submitted. The agent writes wiki pages from those copies, records the compiled versions, and makes a wiki commit. A changed parsed version is eligible for a later build.
 
-Builds and grouping previews read private Markdown copies in `.backend/jobs/<id>/raw/`. The backend removes those copies when the run finishes, fails or stops. If it crashes or can't remove a copy, the build worker checks for leftovers the next time it starts. The run history and source hashes stay in `manifest.db`. Retry takes a new snapshot of the sources and settings you have now.
+Builds and grouping previews read private Markdown copies in `.backend/jobs/<id>/raw/`. The backend removes those copies when the run finishes, fails or stops. If it crashes or can't remove a copy, the build worker checks for leftovers the next time it starts. The run history stays in `manifest.db`. Retry takes a new snapshot of the sources and settings you have now.
 
 ## How the wiki is versioned
 
@@ -31,17 +31,11 @@ On relaunch, a build that was running or still waiting to start requires another
 
 If the worker is killed in the middle of a build unit, its uncommitted changes may sit alongside edits you made yourself. In that case, the next build will stop before making a provider call or touching those edits. Inspect `git status -uall` in the wiki directory, commit what you want to keep or set it aside with `git stash -u`, then press Build again. Completed source versions stay recorded.
 
-## Upgrading from ingest jobs
+## Re-imports and retries
 
-The database migration removes old ingest and index **job history**, not the source records, staged Markdown, or build and preview attempts. On startup the parse worker picks up pending copies and retries files left processing at the previous app exit. If ingestion crashes while the app stays open, the interrupted PDF or chat export is marked failed rather than automatically retried. Any text file being processed alongside it returns to the queue.
-
-For API clients, `POST /imports` now returns `{files}` without a job ID. Read `GET /imports` for outcomes and use `POST /imports/retry` with `{"file_path": "…"}` to retry one failed file. `/ingestion/runs` and the ingest job lane no longer exist. `/jobs` reports builds and previews; `lane`, `heartbeat_at` and `retry_of` are no longer in its response.
-
-## Hashing and caching
-
-**Content hashing** dedupes whole sources. Every file is hashed by its bytes, so an identical file is skipped rather than parsed again, even under a different name. Separately, the assembled Markdown is hashed so a re-export whose text is unchanged can short-circuit downstream work.
-
-**Page caching** dedupes OCR. Each PDF page is rendered to an image and hashed, and the OCR result is stored under that hash. Re-exporting a notebook after editing one page changes only that page's image, so only that page is re-OCR'd; every other page is served from the cache. A page that fails to parse is never cached, so a retry re-runs it cleanly.
+- Second Brain skips identical files, even under a different name, as long as the parsed copy is still available.
+- When you re-export a notebook, only new or changed page images need OCR. Pages that fail to parse are never cached.
+- If you quit during ingestion, Second Brain resumes pending imports on launch. If ingestion crashes while the app stays open, use **Retry** for the interrupted PDF or chat export.
 
 The page cache can be rebuilt by re-OCR, and the backend refreshes `search.db` from the wiki. Stop the backend before removing a damaged search index. Do not delete `manifest.db` to reset a cache: it also contains triage decisions, build records, and job history that cannot be reconstructed from the wiki.
 

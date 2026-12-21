@@ -20,12 +20,10 @@ wiki/
 
 The five content directories are **typed buckets** that sort a page by what it *is* (a concept, a problem, a project, a paper, an insight), nothing more. These are intentionally flat, and do not contain subfolders; topical organization instead comes from two places in *each* page:
 
-- **Frontmatter `domains`** — a list, so one page can belong to several domains (e.g. a page is both `mathematics` and `computer-science`). A folder could only file it under one; the list cannot be expressed as a path. This is why domains are metadata, not directories.
+- **Frontmatter `domains`** — a list, so one page can belong to several domains (e.g. a page is both `mathematics` and `computer-science`).
 - **`[[wikilinks]]` and backlinks** — the relationships between pages. The value of the wiki is this link graph, which is independent of where a file sits.
 
-The buckets were chosen to mirror the hierarchy of knowledge, minimizing redundancy and making linkage powerful. Concepts are axiomatic or foundational knowledge that the other buckets reference. Problems and projects are applications and realizations of that knowledge; holding them separately lets them refer to a concept without rewriting it. Papers are cross-cutting, both building upon concepts and feeding novel contributions back into them; they are given their own bucket so that a paper's argument (e.g. its problem, contribution, and key results) stays referenceable as a whole, while the methods it introduces live on as concepts. Insights record realizations synthesized across sources, connections that belong to no single concept.
-
-The per-domain pages under `_views/domains/` are generated from frontmatter, so a page appears under every domain it declares. This structure avoids forcing a single home for a file, which results in a queryable, traversable, and intuitive graph structure.
+The per-domain pages under `_views/domains/` are generated from frontmatter, so a page appears under every domain it declares.
 
 ### Gaps and orphans
 
@@ -52,26 +50,3 @@ A new wiki is initialized with **no domains**. Over time, the compilation agent 
 
 
 Everything in the right column can be regenerated from the left. Deleting it costs only the time to rebuild.
-
-## The two databases
-
-`manifest.db` is the SQLite database for source records and job history. Django models read and write these tables, and migrations manage their schema.
-
-| Table | Holds |
-| --- | --- |
-| `manifest` | per-source ingestion status, content hash, parsing method |
-| `compiled` | which parsed sources have been turned into wiki pages |
-| `triage` | the kept / review / skip verdicts |
-| `page_cache` | per-PDF-page OCR cache, keyed by image hash |
-| `deferred_sources` | sources set aside by a build, with reasons and version hashes |
-| `dismissed_duplicates` | wiki page pairs dismissed from duplicate findings |
-| `build_runs` | one record per build or grouping-preview attempt: status, captured settings, progress and result |
-
-`search.db`: *wiki-derived index* that rebuilds from `wiki/` at any time
-
-| Table | Holds |
-| --- | --- |
-| `wiki_fts` | full-text keyword search |
-| `wiki_meta` | page metadata: title, type, domains, tags, path, hashes |
-| `wiki_vec` | embeddings for semantic search |
-| `wiki_links` | typed page-to-page link graph (prerequisite, related, tests, uses, mention) |

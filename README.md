@@ -99,7 +99,7 @@ See [Querying over MCP](docs/mcp.md) for more details and tool reference.
 - [Architecture](docs/architecture.md): pipeline execution model and on-disk layout.
 - [Contributing](CONTRIBUTING.md): set up, run, and test the app from source.
 - [Wiki structure](docs/wiki-structure.md): vault directory layout, metadata conventions, and link semantics.
-- [Data lifecycle and deletion](docs/lifecycle.md): content hashing, caching, and recovery behavior.
+- [Data lifecycle and deletion](docs/lifecycle.md): re-imports, deletion, and recovery.
 
 ## License
 
