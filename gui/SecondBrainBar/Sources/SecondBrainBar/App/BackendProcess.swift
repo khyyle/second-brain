@@ -9,7 +9,7 @@ final class BackendProcess {
     private var process: Process?
     private var output: FileHandle?
 
-    init(launcher: URL = URL.applicationSupportDirectory.appending(path: "Second Brain/backend/bin/python")) {
+    init(launcher: URL = Bundle.main.bundleURL.appending(path: "Contents/MacOS/second-brain")) {
         self.launcher = launcher
     }
 
@@ -20,7 +20,7 @@ final class BackendProcess {
         defer { if !isReady { stop() } }
         let child = Process()
         child.executableURL = launcher
-        child.arguments = ["-I", "-m", "second_brain.django_config.server", "--no-reload"]
+        child.arguments = ["-m", "second_brain.django_config.server", "--no-reload"]
         child.currentDirectoryURL = launcher.deletingLastPathComponent()
         var env = ProcessInfo.processInfo.environment
         env["SECOND_BRAIN_VAULT"] = config.vaultRoot.path

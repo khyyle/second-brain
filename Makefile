@@ -3,6 +3,9 @@
 dev: ## Build the GUI and launch it with the local HTTP backend
 	uv run python scripts/dev.py
 
+package: ## Build a standalone Apple Silicon app under dist/ without installing it
+	./packaging/macos/build.sh
+
 setup-pi: ## Set up the checkout environment and Node dependencies for LLM providers
 	UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --python 3.11
 	./scripts/setup-pi.sh .venv/bin src/second_brain/cloud_llm/pi
@@ -46,4 +49,4 @@ help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: dev setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
+.PHONY: dev package setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
