@@ -45,11 +45,12 @@ Run these from the repo root:
 
 | Command | What it does |
 |---|---|
-| `make test` | Run the full test suite (`uv run pytest`) |
+| `make test` | Run the Python test suite (`uv run pytest`) |
 | `make lint` | Run the `ruff` linter |
 | `make format` | Auto-fix formatting and lint issues |
 | `make typecheck` | Run `mypy` over `src` (opt-in) |
-| `make check` | Lint + tests combined |
+| `make check` | Run Python lint and tests |
+| `make pi-test` | Test the Pi provider adapter after `make setup-pi` |
 | `make gui-test` | Run Swift tests |
 | `make gui-smoke` | Test the Swift client against the real backend in a temporary vault |
 | `make backend-check` | Validate the Django configuration |
