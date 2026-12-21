@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,30 @@ def test_commit_all_checkpoints_and_skips_clean_tree(tmp_path: Path) -> None:
     assert [c.subject for c in list_commits(wiki, limit=5)] == ["auto: test checkpoint"]
     # a second call on the now-clean tree is a quiet no-op
     assert commit_all(wiki, "auto: test checkpoint") is False
+    assert count_commits(wiki) == 1
+
+
+def test_packaged_checkpoints_use_only_the_adjacent_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    helpers = tmp_path / "Moved App.app" / "Contents" / "MacOS"
+    helpers.mkdir(parents=True)
+    git = shutil.which("git")
+    assert git
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(helpers / "second-brain"))
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "note.md").write_text("first note")
+    with pytest.raises(WikiRepoError, match="Bundled Git"):
+        commit_all(wiki, "no fallback to PATH")
+
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("GIT_EXEC_PATH", str(tmp_path / "wrong"))
+    helper = helpers / "git"
+    helper.write_text(f'#!/bin/sh\n[ "$GIT_EXEC_PATH/git" = "$0" ] || exit 1\nexec "{git}" "$@"\n')
+    helper.chmod(0o755)
+    assert commit_all(wiki, "first")
     assert count_commits(wiki) == 1
 
 
