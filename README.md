@@ -61,8 +61,6 @@ Launch Second Brain from Applications, then click its menu bar icon:
 4. Click **Build wiki** to compile your staged sources into pages.
 5. Open `~/second-brain/wiki/` in Obsidian, or connect Claude Desktop, ChatGPT Desktop, or Cursor over MCP.
 
-See [Using the app](docs/using-the-app.md) for a complete walkthrough .
-
 ## Supported sources
 
 Drop any of these on the app, or copy them into `~/second-brain/drops/`:
@@ -97,8 +95,6 @@ See [Querying over MCP](docs/mcp.md) for more details and tool reference.
 
 ## Documentation
 
-- [Using the app](docs/using-the-app.md): walk through day to day use of the menu bar app.
-- [Command line](docs/cli.md): manage the pipeline and inspect vault status from the terminal.
 - [Querying over MCP](docs/mcp.md): configure desktop AI clients and query tools.
 - [Architecture](docs/architecture.md): pipeline execution model and on-disk layout.
 - [Contributing](CONTRIBUTING.md): set up, run, and test the app from source.

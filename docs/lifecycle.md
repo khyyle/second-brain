@@ -25,7 +25,7 @@ The wiki directory is its own git repository. The first build runs `git init` if
 
 A build creates checkpoints as it makes progress. When the compilation agent finishes a source or a reviewed cluster of sources, that wiki change is committed immediately. If a later source fails, or if you stop the build, only the unfinished work is discarded. When the build ends, the backend rebuilds and commits the index, gap list, domain views, and recently-updated list from the saved pages. Domain edits (a rename, merge, or delete, from the app or the CLI) are checkpointed the same way, each in a separate commit.
 
-Each checkpoint stages the whole wiki tree and is skipped when nothing changed. This has one consequence worth knowing: hand edits left uncommitted in the wiki are swept into the next build's checkpoint. They are preserved, not lost, but they will sit under an automatic commit message instead of one of your own. Commit by hand first if you want those edits separated. Overall, the wiki history is a local chain of checkpoints that can be inspected and rolled back with the [wiki maintenance commands](cli.md#wiki-maintenance).
+Each checkpoint stages the whole wiki tree and is skipped when nothing changed. This has one consequence worth knowing: hand edits left uncommitted in the wiki are swept into the next build's checkpoint. They are preserved, not lost, but they will sit under an automatic commit message instead of one of your own. Commit by hand first if you want those edits separated. Use `second-brain wiki log` to inspect checkpoints and `second-brain wiki rollback` to undo them.
 
 On relaunch, a build that was running or still waiting to start requires another press of **Build wiki**. Queued local previews and dry runs can proceed automatically.
 
@@ -47,7 +47,7 @@ The page cache can be rebuilt by re-OCR, and the backend refreshes `search.db` f
 
 ## Deletion
 
-Use a row's remove action in the app or the [source-management commands](cli.md#common-commands). What a removal means depends on how far the source has traveled:
+What gets removed depends on how far the source has traveled:
 
 - **Remove a pending input** (an Ingest row, or `second-brain forget-drop`). The copy in `drops/` moves to `.trash/`. You can remove a waiting file or one being parsed; if the parser is already running, its result is discarded. If the file came from an original, the manifest remembers the removed version so a watcher won't immediately copy it back. Editing the original or explicitly importing it again makes it eligible.
 - **Skip a chat** (Skip on a review row or a staged chat). The conversation leaves the staged list but its verdict is remembered, so re-importing the same export keeps it skipped instead of resurfacing it for review. A skip, yours or the triage model's, is recoverable until the next build: **Keep** on the skipped row re-stages it, while a complete build can purge the skipped copy (the verdict stays). Cleanup waits if sources or grouping changed after submission or ingestion is still active.
@@ -65,7 +65,7 @@ The manifest does not blindly trust its own "complete" status. Before skipping a
 
 Avoid editing source or wiki files by hand during a run; external changes can still interrupt processing.
 
-- **`wiki/*.md`** is yours (or an agent's) to read, edit, and reorganize. Edits stay scoped to the compiled pages, never `raw/` or the manifest, and committing your own changes is fine. Avoid history surgery by hand: undoing a build or recovering needs the manifest and links to stay in sync, so prefer using the wiki maintenance commands (see [command line](cli.md#wiki-maintenance)).
+- **`wiki/*.md`** is yours (or an agent's) to read, edit, and reorganize. Edits stay scoped to the compiled pages, never `raw/` or the manifest, and committing your own changes is fine. Use `second-brain wiki rollback` instead of rewriting Git history by hand so the manifest and links stay in sync.
 - **`<vault>/config.yaml`** holds pipeline settings and watched folders. Settings validates and rewrites this file, so saving can replace YAML comments and formatting. Manual edits are picked up on subsequent reads; accepted jobs retain their captured settings.
 
 Avoid hand-editing these:
