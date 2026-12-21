@@ -68,7 +68,6 @@ def test_launcher_adopts_legacy_data_and_preserves_a_backup(
             )
         }
         script = """
-import sys
 import uvicorn
 from second_brain.django_config.server import main
 
@@ -91,12 +90,11 @@ def verify(app, **options):
     print('ADOPTION_OK')
 
 uvicorn.run = verify
-sys.argv = ['start.py', '--no-reload']
 main()
 """
         for _ in range(2):
             result = subprocess.run(
-                [sys.executable, "-c", script],
+                [sys.executable, "-c", script, "--no-reload"],
                 env=backend_env,
                 capture_output=True,
                 text=True,

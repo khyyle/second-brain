@@ -17,7 +17,7 @@ import httpx
 from second_brain.backend_client import BackendClient
 from second_brain.django_config.environment import load_environment
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
@@ -81,7 +81,9 @@ def main() -> None:
         if ready():
             print(f"Reusing backend: http://127.0.0.1:{client.port}/v1", flush=True)
         else:
-            backend = subprocess.Popen([sys.executable, str(ROOT / "start.py")], env=environment)
+            backend = subprocess.Popen(
+                [sys.executable, "-m", "second_brain.django_config.server"], env=environment
+            )
             deadline = time.monotonic() + 30
             while not ready():
                 if backend.poll() is not None or time.monotonic() >= deadline:

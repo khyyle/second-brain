@@ -222,7 +222,7 @@ def test_invalid_configuration_fails_before_touching_storage(
 
 @pytest.mark.parametrize("vault", ["", "   "])
 def test_dev_rejects_empty_vault_before_building(tmp_path, monkeypatch, vault):
-    dev = Path(__file__).resolve().parents[4] / "dev.py"
+    dev = Path(__file__).resolve().parents[4] / "scripts" / "dev.py"
     main = runpy.run_path(str(dev))["main"]
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")

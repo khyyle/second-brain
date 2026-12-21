@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 
 dev: ## Build the GUI and launch it with the local HTTP backend
-	uv run python dev.py
+	uv run python scripts/dev.py
 
 setup-pi: ## Set up the checkout environment and Node dependencies for LLM providers
 	UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --python 3.11
@@ -14,7 +14,7 @@ gui-test: ## Run Swift tests (requires Xcode, not only Command Line Tools)
 	DEVELOPER_DIR="$${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" swift test --package-path gui/SecondBrainBar
 
 backend: ## Prepare the vault and run the Django API (configuration from .env)
-	uv run python start.py
+	uv run second-brain-backend
 
 backend-check: ## Check Django configuration without starting the server
 	uv run python manage.py check

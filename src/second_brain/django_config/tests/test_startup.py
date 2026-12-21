@@ -27,7 +27,6 @@ def test_startup_only_serves_after_successful_migration(
         f"    operations = [migrations.RunSQL({sql!r})]\n"
     )
     backend_env["SECOND_BRAIN_PORT"] = "8123"
-    start = Path(__file__).resolve().parents[4] / "start.py"
     script = f"""
 import json
 import runpy
@@ -55,13 +54,12 @@ def inspect_before_serving(app, **options):
     print('SERVER_READY ' + json.dumps({{'migrations': count, 'app': app, **options}}))
 
 uvicorn.run = inspect_before_serving
-sys.argv = [{str(start)!r}, '--no-reload']
-runpy.run_path({str(start)!r}, run_name='__main__')
+runpy.run_module('second_brain.django_config.server', run_name='__main__')
 """
     # A second launch must leave an already-migrated database usable.
     for _ in range(1 if migration_fails else 2):
         result = subprocess.run(
-            [sys.executable, "-c", script],
+            [sys.executable, "-c", script, "--no-reload"],
             env=backend_env,
             cwd=tmp_path,
             capture_output=True,
@@ -125,10 +123,9 @@ def test_startup_refuses_an_unrecognized_legacy_database(backend_env: dict[str, 
         connection.execute("CREATE TABLE manifest (file_path TEXT PRIMARY KEY)")
         connection.execute("INSERT INTO manifest VALUES ('preserve-this-document.pdf')")
     original = database.read_bytes()
-    start = Path(__file__).resolve().parents[4] / "start.py"
 
     result = subprocess.run(
-        [sys.executable, str(start), "--no-reload"],
+        [sys.executable, "-m", "second_brain.django_config.server", "--no-reload"],
         env=backend_env,
         capture_output=True,
         text=True,

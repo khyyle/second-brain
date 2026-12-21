@@ -47,7 +47,7 @@ def live_gui_backend(pytestconfig, backend_env, tmp_path):
     log_path = tmp_path / "backend.log"
     with log_path.open("w") as log:
         backend = subprocess.Popen(
-            [sys.executable, str(ROOT / "start.py"), "--no-reload"],
+            [sys.executable, "-m", "second_brain.django_config.server", "--no-reload"],
             cwd=ROOT,
             env=env,
             stdout=log,
