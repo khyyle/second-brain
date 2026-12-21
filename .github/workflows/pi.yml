@@ -1,0 +1,24 @@
+name: Pi helper
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pi.yml
+      - scripts/setup-pi.sh
+      - src/second_brain/cloud_llm/pi/**
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned runtime and test the provider adapter
+        run: |
+          ./scripts/setup-pi.sh "$RUNNER_TEMP/bin" src/second_brain/cloud_llm/pi
+          "$RUNNER_TEMP/bin/node" --test src/second_brain/cloud_llm/pi/tests/pi-helper.test.mjs
