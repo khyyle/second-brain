@@ -33,17 +33,17 @@ def test_typed_page_routes_to_docling() -> None:
     assert classify_page(page) == ParseLane.DOCLING
 
 
-def test_handwritten_page_routes_to_chandra() -> None:
+def test_handwritten_page_routes_to_ocr() -> None:
     # Many San-Francisco subsets: the GoodNotes/Notability OCR-layer signature.
     sfns = [f".SFNS-Regular_subset{i}" for i in range(40)]
     page = FakePage("garbled ocr text here", sfns, 0)
-    assert classify_page(page) == ParseLane.CHANDRA
+    assert classify_page(page) == ParseLane.OCR
 
 
-def test_scanned_image_page_routes_to_chandra() -> None:
+def test_scanned_image_page_routes_to_ocr() -> None:
     # No text layer but a full-page image present.
     page = FakePage("", [], 1)
-    assert classify_page(page) == ParseLane.CHANDRA
+    assert classify_page(page) == ParseLane.OCR
 
 
 def test_sparse_typed_slide_stays_docling() -> None:

@@ -44,7 +44,7 @@ Material enters either by being dropped onto the menu bar window or copied into 
 
 Ingestion converts each source to Markdown under `~/second-brain/raw/`, mirroring the source layout (`raw/documents/`, `raw/chatgpt/`, and so on). The parser is chosen per file:
 
-- PDFs are classified one page at a time. Born-digital pages go to Docling; handwritten or scanned pages go to Chandra. A document that mixes the two is parsed by both and stitched back together in reading order.
+- PDFs are classified one page at a time. Born-digital pages go to Docling; handwritten or scanned pages go to LightOnOCR-3 4B. A document that mixes the two is parsed by both and stitched back together in reading order.
 - Plain text (`.md`, `.txt`, `.tex`) passes through with light front-matter added.
 - A ChatGPT export is split into one Markdown file per conversation.
 
@@ -97,7 +97,7 @@ The compiled wiki is stored as plain Markdown under `~/second-brain/wiki/`, so i
 | Work | Where it runs |
 | --- | --- |
 | PDF layout and typed-page parsing (Docling) | Local, across MLX and Apple MPS |
-| Handwriting and scanned-page OCR (Chandra) | Local, on MLX backend on Apple Silicon |
+| Handwriting and scanned-page OCR ([LightOnOCR-3 4B](https://huggingface.co/lightonai/LightOnOCR-3-4B), Apache-2.0) | Local, [preconverted MLX snapshot](https://huggingface.co/prithivMLmods/LightOnOCR-3-4B-MLX) on Apple Silicon |
 | Triage classification (Gemma) | Local, via llama.cpp |
 | Semantic-search and clustering embeddings | Local, via llama.cpp |
 | Grouping chats into clusters | Local (threshold or HDBSCAN over embeddings) |
@@ -143,4 +143,4 @@ Model providers are reached through [Pi](https://github.com/earendil-works/pi), 
 Two layers of caching keep repeated work cheap, and both are explained in detail in [the lifecycle document](lifecycle.md):
 
 - Each source is fingerprinted by a content hash so a byte-identical file dropped again, even under a different name, is not reprocessed.
-- Each rendered PDF page is fingerprinted by the hash of its image, so re-exporting a notebook after editing one page only re-runs OCR on the page that actually changed.
+- Each OCR cache key covers the rendered page, checkpoint revision, precision and transcription recipe. Editing one page only invalidates that page. Switching models never reuses the previous model’s output.

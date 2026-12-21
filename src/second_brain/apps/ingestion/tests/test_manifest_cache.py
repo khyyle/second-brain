@@ -25,14 +25,14 @@ def test_page_cache_round_trip(manifest: Manifest) -> None:
     """A put_cached_page entry should be returned verbatim by get_cached_page."""
     manifest.put_cached_page(
         page_hash="a" * 64,
-        parse_lane="chandra",
+        parse_lane="ocr",
         raw_markdown="# Page 1\nfoo",
     )
 
     hit = manifest.get_cached_page("a" * 64)
 
     assert hit is not None
-    assert hit.parse_lane == "chandra"
+    assert hit.parse_lane == "ocr"
     assert hit.raw_markdown == "# Page 1\nfoo"
 
 
@@ -42,8 +42,8 @@ def test_page_cache_miss_returns_none(manifest: Manifest) -> None:
 
 def test_page_cache_upsert_overwrites(manifest: Manifest) -> None:
     """Re-storing the same hash should update the markdown."""
-    manifest.put_cached_page("h", "chandra", "old")
-    manifest.put_cached_page("h", "chandra", "new")
+    manifest.put_cached_page("h", "ocr", "old")
+    manifest.put_cached_page("h", "ocr", "new")
 
     hit = manifest.get_cached_page("h")
     assert hit is not None
@@ -52,8 +52,8 @@ def test_page_cache_upsert_overwrites(manifest: Manifest) -> None:
 
 def test_page_cache_size(manifest: Manifest) -> None:
     assert manifest.page_cache_size() == 0
-    manifest.put_cached_page("h1", "chandra", "a")
-    manifest.put_cached_page("h2", "chandra", "b")
+    manifest.put_cached_page("h1", "ocr", "a")
+    manifest.put_cached_page("h2", "ocr", "b")
     assert manifest.page_cache_size() == 2
 
 
@@ -105,9 +105,9 @@ def test_failure_reason_is_kept_until_the_file_is_retried(
     manifest: Manifest, sample_file: Path
 ) -> None:
     row = manifest.record_pending(sample_file, "documents")
-    Source.objects.filter(pk=row.pk).update(status="failed", error="Chandra failed on page 3")
+    Source.objects.filter(pk=row.pk).update(status="failed", error="LightOnOCR failed on page 3")
 
-    assert manifest.get_ingest_failures() == {str(sample_file): "Chandra failed on page 3"}
+    assert manifest.get_ingest_failures() == {str(sample_file): "LightOnOCR failed on page 3"}
 
     manifest.record_pending(sample_file, "documents")
 

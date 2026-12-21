@@ -28,14 +28,9 @@ def watched_config(config: PipelineConfig, tmp_path: Path) -> PipelineConfig:
 @pytest.fixture(autouse=True)
 def _reset_pdf_parser_singletons() -> Generator[None, None, None]:
     """Ensure no parser singleton leaks across tests."""
-    # setup a test by setting to None
-    pdf_handler._chandra_parser = None
-    pdf_handler._docling_parser = None
-
-    yield  # pytest pauses here and then runs the test function
-
-    # on teardown of a test set the globals to none in case they were mutated
-    pdf_handler._chandra_parser = None
+    get_ocr = pdf_handler._get_ocr
+    yield
+    get_ocr.cache_clear()
     pdf_handler._docling_parser = None
 
 

@@ -1,211 +1,110 @@
-"""Integration tests for the per-page cache + content-hash short-circuit in pdf_handler.
-
-These tests stub out the Chandra parser singleton so we never need the
-real ML models. They exercise the orchestration logic: rendering pages,
-hashing them, looking up the cache, and assembling the final result.
-"""
-
-from __future__ import annotations
+"""Exercise PDF page reuse with the real manifest and parser selection, without MLX."""
 
 import hashlib
 from pathlib import Path
 
 import pytest
 
-from second_brain.apps.ingestion.services.parsing import pdf_handler
-from second_brain.apps.ingestion.services.parsing.chandra_parser import RenderedPage
-from second_brain.apps.ingestion.services.parsing.parser_protocol import ParseLane
+from second_brain.apps.ingestion.services.parsing import lighton, pdf_handler
+from second_brain.apps.ingestion.services.parsing.ocr_parser import LightOnParser, RenderedPage
 from second_brain.apps.ingestion.services.parsing.pdf_handler import process_pdf_sync
 from second_brain.apps.ingestion.services.source_manifest import Manifest
-from second_brain.pipeline_config import PipelineConfig
+from second_brain.pipeline_config import ParsingConfig, PipelineConfig
 
 
-class FakeChandraParser:
-    """Stand-in for ChandraParser that records every page it OCRs."""
-
-    def __init__(self, pages: list[RenderedPage]) -> None:
-        self._pages = pages
-        self.parse_pages_calls: list[list[RenderedPage]] = []
-
-    def render_pdf_pages(self, _file_path: Path) -> list[RenderedPage]:
-        return list(self._pages)
-
-    def parse_pages(self, pages: list[RenderedPage]) -> list[str]:
-        self.parse_pages_calls.append(list(pages))
-        return [f"page-{p.page_number}" for p in pages]
+@pytest.fixture
+def pages(monkeypatch: pytest.MonkeyPatch) -> list[RenderedPage]:
+    rendered = [RenderedPage(i, f"png-{i}".encode()) for i in range(1, 4)]
+    monkeypatch.setattr(pdf_handler, "_render_pdf_pages", lambda path: rendered)
+    monkeypatch.setattr(pdf_handler, "check_parser_available", lambda lane: None)
+    return rendered
 
 
-def _install_fake_chandra(
-    monkeypatch: pytest.MonkeyPatch, pages: list[RenderedPage]
-) -> FakeChandraParser:
-    """Replace the handwriting parser + renderer so no real ML deps are touched."""
-    fake = FakeChandraParser(pages)
-    monkeypatch.setattr(pdf_handler, "_get_chandra", lambda config=None: fake)
-    monkeypatch.setattr(pdf_handler, "_render_pdf_pages", lambda _p: list(pages))
-    monkeypatch.setattr(pdf_handler, "check_parser_available", lambda _lane: None)
-    return fake
+@pytest.fixture
+def calls(monkeypatch: pytest.MonkeyPatch, pages: list[RenderedPage]) -> list[tuple[str, int]]:
+    seen: list[tuple[str, int]] = []
 
+    def transcribe(self: LightOnParser, batch: list[RenderedPage]) -> list[str]:
+        seen.extend((self.precision, p.page_number) for p in batch)
+        return [f"{self.precision} page {p.page_number}" for p in batch]
 
-def _make_pages(payloads: list[bytes]) -> list[RenderedPage]:
-    return [RenderedPage(page_number=i + 1, png_bytes=b) for i, b in enumerate(payloads)]
+    monkeypatch.setattr(LightOnParser, "parse_pages", transcribe)
+    return seen
 
 
 def test_first_run_ocrs_all_pages(
-    config: PipelineConfig,
-    manifest: Manifest,
-    pdf_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    config: PipelineConfig, manifest: Manifest, pdf_path: Path, calls: list[tuple[str, int]]
 ) -> None:
-    """With a cold cache, every page should be sent to the parser."""
-    pages = _make_pages([b"png-A", b"png-B", b"png-C"])
-    fake = _install_fake_chandra(monkeypatch, pages)
-
-    out_dir = config.raw_dir / "goodnotes"
     ingest = process_pdf_sync(
-        pdf_path,
-        out_dir,
-        config,
-        force_lane="chandra",
-        manifest=manifest,
+        pdf_path, config.raw_dir, config, force_lane="ocr", manifest=manifest
     )
 
-    assert len(fake.parse_pages_calls) == 1
-    assert len(fake.parse_pages_calls[0]) == 3
+    assert calls == [("4bit", 1), ("4bit", 2), ("4bit", 3)]
     assert ingest.cache_stats is not None
     assert ingest.cache_stats.pages_total == 3
     assert ingest.cache_stats.pages_from_cache == 0
     assert ingest.cache_stats.pages_ocrd == 3
-    assert ingest.content_unchanged is False
+    assert not ingest.content_unchanged
     assert manifest.page_cache_size() == 3
 
 
-def test_second_run_with_unchanged_pages_hits_cache(
+def test_reexport_only_ocrs_changed_pages(
     config: PipelineConfig,
     manifest: Manifest,
     pdf_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    calls: list[tuple[str, int]],
+    pages: list[RenderedPage],
 ) -> None:
-    """Re-running on a PDF whose pages render identically should make zero parser calls."""
-    pages = _make_pages([b"png-A", b"png-B", b"png-C"])
-    _install_fake_chandra(monkeypatch, pages)
-
-    out_dir = config.raw_dir / "goodnotes"
-    first = process_pdf_sync(
-        pdf_path,
-        out_dir,
-        config,
-        force_lane="chandra",
-        manifest=manifest,
-    )
+    first = process_pdf_sync(pdf_path, config.raw_dir, config, force_lane="ocr", manifest=manifest)
     previous = manifest.record_pending(pdf_path, "goodnotes")
     previous.content_hash = first.content_hash
     previous.save(update_fields=["content_hash"])
+    calls.clear()
 
-    fake_again = _install_fake_chandra(monkeypatch, pages)
-    second = process_pdf_sync(
-        pdf_path,
-        out_dir,
-        config,
-        force_lane="chandra",
-        manifest=manifest,
+    same = process_pdf_sync(pdf_path, config.raw_dir, config, force_lane="ocr", manifest=manifest)
+    assert calls == []
+    assert same.cache_stats is not None
+    assert same.cache_stats.pages_from_cache == 3
+    assert same.content_unchanged and same.content_hash == first.content_hash
+
+    pages.append(RenderedPage(4, b"new page"))
+    changed = process_pdf_sync(
+        pdf_path, config.raw_dir, config, force_lane="ocr", manifest=manifest
     )
-
-    assert fake_again.parse_pages_calls == []
-    assert second.cache_stats is not None
-    assert second.cache_stats.pages_from_cache == 3
-    assert second.cache_stats.pages_ocrd == 0
-    assert second.content_unchanged is True
-    assert second.content_hash == first.content_hash
+    assert calls == [("4bit", 4)]
+    assert changed.cache_stats is not None
+    assert changed.cache_stats.pages_from_cache == 3
+    assert changed.cache_stats.pages_ocrd == 1
+    assert not changed.content_unchanged
 
 
-def test_partial_change_ocrs_only_new_pages(
+def test_ocr_never_reuses_another_model_or_precision(
     config: PipelineConfig,
     manifest: Manifest,
     pdf_path: Path,
+    calls: list[tuple[str, int]],
+    pages: list[RenderedPage],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Adding one page should trigger OCR for that page only — the rest hit cache."""
-    initial = _make_pages([b"png-A", b"png-B", b"png-C"])
-    _install_fake_chandra(monkeypatch, initial)
+    pages[:] = [pages[0]]
+    old_key = hashlib.sha256(pages[0].png_bytes).hexdigest()
+    manifest.put_cached_page(old_key, "chandra", "old text")
+    higher = config.model_copy(update={"parsing": ParsingConfig(ocr_precision="8bit")})
+    for settings in [config, higher, config]:
+        result = process_pdf_sync(pdf_path, config.raw_dir, settings, "ocr", manifest)
+        assert result.result.markdown == f"{settings.parsing.ocr_precision} page 1"
+    assert calls == [("4bit", 1), ("8bit", 1)]
 
-    out_dir = config.raw_dir / "goodnotes"
-    first = process_pdf_sync(
-        pdf_path,
-        out_dir,
-        config,
-        force_lane="chandra",
-        manifest=manifest,
-    )
-    previous = manifest.record_pending(pdf_path, "goodnotes")
-    previous.content_hash = first.content_hash
-    previous.save(update_fields=["content_hash"])
-
-    expanded = _make_pages([b"png-A", b"png-B", b"png-C", b"png-D"])
-    fake = _install_fake_chandra(monkeypatch, expanded)
-
-    second = process_pdf_sync(
-        pdf_path,
-        out_dir,
-        config,
-        force_lane="chandra",
-        manifest=manifest,
-    )
-
-    assert len(fake.parse_pages_calls) == 1
-    miss_batch = fake.parse_pages_calls[0]
-    assert len(miss_batch) == 1
-    assert miss_batch[0].page_number == 4
-    assert miss_batch[0].png_bytes == b"png-D"
-
-    assert second.cache_stats is not None
-    assert second.cache_stats.pages_total == 4
-    assert second.cache_stats.pages_from_cache == 3
-    assert second.cache_stats.pages_ocrd == 1
-    assert second.content_unchanged is False
+    monkeypatch.setattr(lighton, "REVISION", "different-checkpoint")
+    process_pdf_sync(pdf_path, config.raw_dir, config, "ocr", manifest)
+    assert calls == [("4bit", 1), ("8bit", 1), ("4bit", 1)]
 
 
 def test_no_manifest_skips_caching(
-    config: PipelineConfig,
-    pdf_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    config: PipelineConfig, pdf_path: Path, calls: list[tuple[str, int]]
 ) -> None:
-    """Passing manifest=None should bypass the cache entirely (legacy callsites)."""
-    pages = _make_pages([b"png-A", b"png-B"])
-    _install_fake_chandra(monkeypatch, pages)
-
-    ingest = process_pdf_sync(
-        pdf_path,
-        config.raw_dir / "documents",
-        config,
-        force_lane="chandra",
-        manifest=None,
-    )
-
+    ingest = process_pdf_sync(pdf_path, config.raw_dir, config, force_lane="ocr")
+    assert len(calls) == 3
     assert ingest.cache_stats is not None
-    assert ingest.cache_stats.pages_total == 2
     assert ingest.cache_stats.pages_from_cache == 0
-    assert ingest.content_unchanged is False
-
-
-def test_page_hash_is_sha256_of_png_bytes(
-    config: PipelineConfig,
-    manifest: Manifest,
-    pdf_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Cache key must be the raw SHA-256 of PNG bytes — verify by direct lookup."""
-    pages = _make_pages([b"distinctive-page-bytes"])
-    _install_fake_chandra(monkeypatch, pages)
-
-    process_pdf_sync(
-        pdf_path,
-        config.raw_dir / "goodnotes",
-        config,
-        force_lane="chandra",
-        manifest=manifest,
-    )
-
-    expected_hash = hashlib.sha256(b"distinctive-page-bytes").hexdigest()
-    cached = manifest.get_cached_page(expected_hash)
-    assert cached is not None
-    assert cached.parse_lane == ParseLane.CHANDRA.value
+    assert not ingest.content_unchanged

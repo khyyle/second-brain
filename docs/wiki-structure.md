@@ -62,7 +62,7 @@ Everything in the right column can be regenerated from the left. Deleting it cos
 | `manifest` | per-source ingestion status, content hash, parsing method |
 | `compiled` | which parsed sources have been turned into wiki pages |
 | `triage` | the kept / review / skip verdicts |
-| `page_cache` | per-PDF-page OCR cache, keyed by image hash |
+| `page_cache` | per-PDF-page OCR cache, keyed by the page image and OCR configuration |
 | `deferred_sources` | sources set aside by a build, with reasons and version hashes |
 | `dismissed_duplicates` | wiki page pairs dismissed from duplicate findings |
 | `build_runs` | one record per build or grouping-preview attempt: status, captured settings, progress and result |

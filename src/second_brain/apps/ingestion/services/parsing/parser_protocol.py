@@ -17,7 +17,7 @@ class ParseLane(enum.Enum):
     """Which parser pipeline a document is routed through."""
 
     DOCLING = "docling"
-    CHANDRA = "chandra"
+    OCR = "ocr"
     PASSTHROUGH = "passthrough"
 
 

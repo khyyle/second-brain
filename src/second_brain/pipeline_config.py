@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -32,7 +32,7 @@ class SourceConfig(BaseModel):
     file_types: tuple[str, ...], default=("pdf",)
         File extensions (without the dot) accepted from this source.
     force_parse_lane: str | None, default=None
-        Pin every PDF to "chandra" or "docling" instead of per-page
+        Pin every PDF to "ocr" or "docling" instead of per-page
         routing; None uses automatic routing.
     """
 
@@ -41,7 +41,7 @@ class SourceConfig(BaseModel):
     path: Path
     enabled: bool = True
     file_types: tuple[str, ...] = ("pdf",)
-    force_parse_lane: str | None = None
+    force_parse_lane: Literal["ocr", "docling"] | None = None
 
     @field_validator("path", mode="before")
     @classmethod
@@ -50,35 +50,16 @@ class SourceConfig(BaseModel):
             raise ValueError("must be an absolute folder path")
         return _resolve_path(v)
 
-    @field_validator("force_parse_lane")
-    @classmethod
-    def _validate_lane(cls, v: str | None) -> str | None:
-        if v is not None and v not in ("chandra", "docling"):
-            raise ValueError(f"must be 'chandra' or 'docling', or left out, not '{v}'")
-        return v
+
+OCRPrecision = Literal["4bit", "8bit"]
 
 
 class ParsingConfig(BaseModel):
-    """
-    Tuning knobs for the document-parsing stage.
-
-    Fields:
-    -------
-    chandra_precision: str, default="4bit"
-        Quantization for the local Chandra MLX model: "4bit" (fastest,
-        smallest, accuracy within noise) or "8bit".
-    """
+    """Select the quantized MLX snapshot for handwritten and scanned pages."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    chandra_precision: str = "4bit"
-
-    @field_validator("chandra_precision")
-    @classmethod
-    def _validate_precision(cls, v: str) -> str:
-        if v not in ("4bit", "8bit"):
-            raise ValueError(f"must be '4bit' or '8bit', not '{v}'")
-        return v
+    ocr_precision: OCRPrecision = "4bit"
 
 
 ProviderID = Annotated[str, Field(max_length=128, pattern=r"^([A-Za-z0-9][A-Za-z0-9_-]*)?$")]

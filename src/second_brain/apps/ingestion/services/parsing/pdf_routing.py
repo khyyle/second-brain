@@ -73,7 +73,7 @@ def classify_page(page: fitz.Page) -> ParseLane:
     Returns
     -------
     ParseLane
-        ``CHANDRA`` for handwriting-with-OCR or scanned image pages,
+        ``OCR`` for handwriting-with-OCR or scanned image pages,
         ``DOCLING`` for genuinely born-digital typed pages.
     """
     text_len = len(page.get_text().strip())
@@ -81,11 +81,11 @@ def classify_page(page: fitz.Page) -> ParseLane:
 
     # Handwriting export: many SF font subsets from the baked-in OCR layer.
     if sfns >= HANDWRITING_SFNS_THRESHOLD:
-        return ParseLane.CHANDRA
+        return ParseLane.OCR
 
     # Scanned image page: essentially no text layer but a page image present.
     if text_len < SCANNED_TEXT_THRESHOLD and bool(page.get_images()):
-        return ParseLane.CHANDRA
+        return ParseLane.OCR
 
     return ParseLane.DOCLING
 
@@ -120,12 +120,12 @@ def classify_pdf_pages(pdf_path: str | Path) -> list[ParseLane]:
         doc.close()
 
     if lanes:
-        chandra_count = sum(1 for lane in lanes if lane == ParseLane.CHANDRA)
+        ocr_count = lanes.count(ParseLane.OCR)
         logger.info(
-            "Classified %s: %d page(s), %d handwritten/scanned -> Chandra, %d typed -> Docling",
+            "Classified %s: %d page(s), %d handwritten/scanned -> OCR, %d typed -> Docling",
             pdf_path.name,
             len(lanes),
-            chandra_count,
-            len(lanes) - chandra_count,
+            ocr_count,
+            len(lanes) - ocr_count,
         )
     return lanes
