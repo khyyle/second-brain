@@ -1,0 +1,9 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /src/second_brain/cloud_llm/pi
+    schedule:
+      interval: daily
+    allow:
+      - dependency-name: "@earendil-works/pi-ai"
+    versioning-strategy: increase

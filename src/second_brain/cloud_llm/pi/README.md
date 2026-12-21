@@ -16,9 +16,5 @@ A login is saved in macOS Keychain under the service `com.second-brain.pi-oauth`
 uses that login only. The script starts with a fixed, minimal environment
 (`pi_helper.HELPER_ENV`), so no API key, proxy or SDK setting from the shell reaches it.
 
-`make setup-pi` installs the pinned Node runtime and packages. To test the script from the
-repository root:
-
-```sh
-.venv/bin/node --test src/second_brain/cloud_llm/pi/tests/pi-helper.test.mjs
-```
+`make setup-pi` installs the pinned Node runtime and packages. Run `make pi-test` from the
+repository root to test the provider adapter.

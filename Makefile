@@ -7,6 +7,9 @@ setup-pi: ## Set up the checkout environment and Node dependencies for LLM provi
 	UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --python 3.11
 	./scripts/setup-pi.sh .venv/bin src/second_brain/cloud_llm/pi
 
+pi-test: ## Test the Pi provider adapter after make setup-pi
+	.venv/bin/node --test src/second_brain/cloud_llm/pi/tests/pi-helper.test.mjs
+
 gui-smoke: ## Test the Swift HTTP client against a temporary real backend
 	uv run pytest src/second_brain/django_config/tests/test_gui_http.py --run-gui-http -q
 
@@ -37,10 +40,10 @@ format: ## Auto-format and fix lint issues with ruff
 typecheck: ## Run mypy (opt-in; may be noisy until annotations are clean)
 	uv run mypy src
 
-check: lint test ## Mirror CI: lint + tests
+check: lint test ## Run Python lint and tests
 
 help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: dev setup-pi gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
+.PHONY: dev setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
