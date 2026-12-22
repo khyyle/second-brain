@@ -1,68 +1,83 @@
-# Data lifecycle and deletion
+# Data lifecycle
 
-This document explains what Second Brain records about a source, what happens on re-import, what each kind of delete removes, and which files are safe to edit by hand. For the high-level pipeline, see [the architecture document](architecture.md).
+## Where data lives
 
-## What gets recorded
+Your **vault** is the folder on your Mac where Second Brain stores your sources, wiki, and settings. Its default location is `~/second-brain/`.
 
-`~/second-brain/manifest.db` stores ingestion status, cached OCR results, chat triage decisions, and build history.
+```text
+~/second-brain/
+├── drops/          Queued files, removed after successful ingestion
+├── raw/            Extracted Markdown and source metadata
+├── inbox/          Copies of chats flagged for review
+├── wiki/           Compiled wiki pages and Git history
+├── .trash/         Removed files and sources
+├── logs/           Application logs
+├── manifest.db     Import records, OCR results, chat decisions, and build history
+├── search.db       Search index rebuilt from the wiki
+├── config.yaml     Vault settings and watched folders
+└── .backend/       Private keys, locks, backups, and build snapshots
+```
 
-The parsed Markdown lives under `~/second-brain/raw/`, the wiki under `~/second-brain/wiki/` (a git repository), and the keyword/embedding index in `~/second-brain/search.db`.
+## Importing files
 
-Generating a new preview replaces any changes you made to the previous grouping. A complete build clears the preview if sources and groups have not changed since submission and ingestion is idle. Otherwise, it remains available for review.
+When you import a file through the app or a watched folder, Second Brain works on a copy and leaves the original untouched.
 
-## The life of a source
+Each Markdown file that Second Brain extracts during ingestion is a **source**. A PDF produces one source, while a ChatGPT export produces one per conversation.
 
-1. Imported files and copies of watched files enter `drops/`. Watched originals remain untouched.
-2. The parser writes Markdown into `raw/<source name>/` and removes the queued copy from `drops/`. If parsing fails, **Ingest** shows the reason and a **Retry** button. Automatic scans retry only when the queued copy or original changes.
-3. By default, ChatGPT conversations go through triage and other documents skip this step. Triage records a Keep, Review, or Skip decision; chats marked for review are copied into `inbox/`.
-4. A build captures eligible Markdown and preferences when submitted. The agent writes wiki pages from those copies, records the compiled versions, and makes a wiki commit. A changed parsed version is eligible for a later build.
+- Chats awaiting review stay out of builds until you choose **Keep**.
+- The extracted sources remain in `raw/` after compilation. Several wiki pages can cite the same source.
 
-Builds and grouping previews read private Markdown copies in `.backend/jobs/<id>/raw/`. The backend removes those copies when the run finishes, fails or stops. If it crashes or can't remove a copy, the build worker checks for leftovers the next time it starts. The run history stays in `manifest.db`. Retry takes a new snapshot of the sources and settings you have now.
+## Re-importing files
+
+If a file's contents match a previous import, Second Brain reuses the extracted Markdown and skips ingestion, even if you renamed the file. If the Markdown is missing, re-importing the original can recreate it.
+
+To illustrate, suppose you import a 10-page scanned PDF. Second Brain will use OCR to transcribe each page and save the text alongside a hash of the page image. This fingerprint identifies matching pages in later exports.
+
+Now lets say you append five pages, export the PDF again, and re-import it. The file has changed, but the first ten pages still render identically.
+
+```mermaid
+flowchart TD
+    pdf["Updated 15-page PDF"] --> check["Hash all 15 page images"]
+    check -->|10 matching hashes| reuse["Reuse saved text<br/>for pages 1 to 10"]
+    check -->|5 new hashes| ocr["Run OCR only on<br/>pages 11 to 15"]
+    reuse --> source["One Markdown source<br/>with all 15 pages in order"]
+    ocr --> source
+```
+
+- Second Brain reuses transcriptions of unchanged page images even if you reorder the pages or the OCR model changes.
+- Failed OCR attempts are never cached.
+
+## What goes into a build
+
+By default, a build skips sources whose Markdown hasn't changed since their last compilation. For an updated source, the compiler reads the **entire document**. In the PDF example, only five pages need OCR, but all 15 go into the next build.
+
+- A build uses the sources and settings in place when you choose **Build wiki**. If you update a source during compilation, the new version waits for the next build.
+- If the model can't finish a source, Second Brain can set it aside and continue with the others. Select **Set aside** in the Build tab to see why.
+
+## Removing files and skipping chats
+
+Removing a source does not erase its contributions to the wiki. Git history and saved OCR results also remain intact. The vault's `.trash/` folder is separate from macOS Trash.
+
+| Action | What changes | How the file or chat can return |
+| --- | --- | --- |
+| Remove a file in **Ingest** | The queued copy moves to `.trash/`. If parsing is underway, Second Brain discards the result. | Import the file again. In a watched folder, automatic imports resume when you edit the original. |
+| Skip a chat in **Ingest** or **Build** | The chat stays out of builds even if you import the same chat history again. | In **Ingest**, choose **Keep** under **Skipped** while the copy is available. |
+| Remove a source in **Build** | The Markdown and metadata move to `.trash/`. Second Brain clears the source's compilation status and any chat decisions. | Re-import the original. If it's in a watched folder, the next scan can import it even if it hasn't changed. |
+
+A successful build can permanently delete skipped copies. Restore any chats you want to keep **before the next build**.
 
 ## How the wiki is versioned
 
-The wiki directory is its own git repository. The first build runs `git init` if needed, and the pipeline manages the history from there.
+Second Brain saves checkpoints as Git commits in `wiki/`. If you stop a build, completed changes remain in the wiki and unfinished edits are discarded.
 
-A build creates checkpoints as it makes progress. When the compilation agent finishes a source or a reviewed cluster of sources, that wiki change is committed immediately. If a later source fails, or if you stop the build, only the unfinished work is discarded. When the build ends, the backend rebuilds and commits the index, gap list, domain views, and recently-updated list from the saved pages. Domain edits (a rename, merge, or delete, from the app or the CLI) are checkpointed the same way, each in a separate commit.
+- Before compilation, Second Brain commits any outstanding manual edits.
+- After compiling a source, Second Brain saves any changes to wiki pages.
+- At the end of a build, Second Brain updates the wiki index, which groups links by [domain](wiki-structure.md#domains-are-emergent) (subject area). It also updates each domain's index and the lists of recently edited and missing pages.
+- Renaming, merging, or deleting a domain also creates a checkpoint.
 
-Each checkpoint stages the whole wiki tree and is skipped when nothing changed. This has one consequence worth knowing: hand edits left uncommitted in the wiki are swept into the next build's checkpoint. They are preserved, not lost, but they will sit under an automatic commit message instead of one of your own. Commit by hand first if you want those edits separated. Use `second-brain wiki log` to inspect checkpoints and `second-brain wiki rollback` to undo them.
+## Manual edits
 
-On relaunch, a build that was running or still waiting to start requires another press of **Build wiki**. Queued local previews and dry runs can proceed automatically.
+You can edit wiki pages directly in Obsidian or another Markdown editor **between builds**. If you edit a page during compilation, stopping the build can discard your changes.
 
-If the worker is killed in the middle of a build unit, its uncommitted changes may sit alongside edits you made yourself. In that case, the next build will stop before making a provider call or touching those edits. Inspect `git status -uall` in the wiki directory, commit what you want to keep or set it aside with `git stash -u`, then press Build again. Completed source versions stay recorded.
-
-## Re-imports and retries
-
-- Second Brain skips identical files, even under a different name, as long as the parsed copy is still available.
-- When you re-export a notebook, only new or changed page images need OCR. Pages that fail to parse are never cached.
-- If you quit during ingestion, Second Brain resumes pending imports on launch. If ingestion crashes while the app stays open, use **Retry** for the interrupted PDF or chat export.
-
-The page cache can be rebuilt by re-OCR, and the backend refreshes `search.db` from the wiki. Stop the backend before removing a damaged search index. Do not delete `manifest.db` to reset a cache: it also contains triage decisions, build records, and job history that cannot be reconstructed from the wiki.
-
-## Deletion
-
-What gets removed depends on how far the source has traveled:
-
-- **Remove a pending input** (an Ingest row, or `second-brain forget-drop`). The copy in `drops/` moves to `.trash/`. You can remove a waiting file or one being parsed; if the parser is already running, its result is discarded. If the file came from an original, the manifest remembers the removed version so a watcher won't immediately copy it back. Editing the original or explicitly importing it again makes it eligible.
-- **Skip a chat** (Skip on a review row or a staged chat). The conversation leaves the staged list but its verdict is remembered, so re-importing the same export keeps it skipped instead of resurfacing it for review. A skip, yours or the triage model's, is recoverable until the next build: **Keep** on the skipped row re-stages it, while a complete build can purge the skipped copy (the verdict stays). Cleanup waits if sources or grouping changed after submission or ingestion is still active.
-- **Remove a staged source** (a Build row, or `second-brain forget`). The Markdown and its parser-generated JSON metadata move together to the vault's `.trash/`. Removing the source clears its records, so a new import can reuse the original name unless another file or pending input occupies it. An original still in a watched folder can be captured again on a later scan.
-
-Skipping and removing both take a source out of the build. The difference is memory: a skip keeps the verdict and can be undone, while removal forgets immediately. Removal also clears any record that the source was compiled or set aside.
-
-You can delete, triage, or restage unrelated sources during parsing. A source that the current parser could replace, or that a queued or running build or preview has captured, is protected until that work finishes.
-
-## Self-healing
-
-The manifest does not blindly trust its own "complete" status. Before skipping a source it checks that the raw Markdown still exists on disk, so a later scan can recreate missing Markdown if the original input is still available. This keeps a hand-pruned `raw/` tree and the manifest from drifting apart.
-
-## What is safe to edit by hand
-
-Avoid editing source or wiki files by hand during a run; external changes can still interrupt processing.
-
-- **`wiki/*.md`** is yours (or an agent's) to read, edit, and reorganize. Edits stay scoped to the compiled pages, never `raw/` or the manifest, and committing your own changes is fine. Use `second-brain wiki rollback` instead of rewriting Git history by hand so the manifest and links stay in sync.
-- **`<vault>/config.yaml`** holds pipeline settings and watched folders. Settings validates and rewrites this file, so saving can replace YAML comments and formatting. Manual edits are picked up on subsequent reads; accepted jobs retain their captured settings.
-
-Avoid hand-editing these:
-
-- **`manifest.db` and `search.db`**: use the app or API for source operations. The backend manages database records and rebuilds the search index.
-- **`wiki/_meta/` and `wiki/_views/`**: builds update the topic schema and regenerate navigation. Use domain actions to keep the schema and page metadata in agreement.
+- To update a source, edit the original document and re-import it.
+- Avoid editing the generated indexes and lists in `wiki/_views/`. The next build will overwrite those edits.

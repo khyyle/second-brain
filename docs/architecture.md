@@ -76,21 +76,3 @@ flowchart TD
 | Chat triage | Gemma 4 12B | Your Mac |
 | Embeddings for search and chat grouping | Nomic Embed Text v1.5 | Your Mac |
 | Wiki compilation | Your selected model via [Pi](https://github.com/earendil-works/pi) | Cloud provider |
-
-## Where data lives
-
-```text
-~/second-brain/
-├── drops/          Files awaiting ingestion
-├── raw/            Extracted Markdown and source metadata
-├── inbox/          Chats awaiting review
-├── wiki/           Compiled Markdown and Git history
-├── .trash/         Removed sources
-├── logs/           Application logs
-├── manifest.db     Import records, OCR results, triage decisions, and build history
-├── search.db       Search index rebuilt from the wiki
-├── config.yaml     Vault settings and watched folders
-└── .backend/       Private keys, locks, backups, and build snapshots
-```
-
-See [data-lifecycle](lifecycle.md) for re-imports, recovery, and manual edits.

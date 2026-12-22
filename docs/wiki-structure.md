@@ -1,10 +1,8 @@
 # Wiki structure
 
-This document explains what the wiki contains, how it works, and the structure it gives. For the full vault layout and the rest of the pipeline's files, see [architecture](architecture.md#where-data-lives).
-
 ## The wiki
 
-The wiki is the `wiki/` subtree of the vault root. It contains plain Markdown, so it opens directly as an Obsidian vault.
+The `wiki/` folder in your [Second Brain vault](lifecycle.md#where-data-lives) contains plain Markdown. You can open this folder directly as an Obsidian vault.
 
 ```
 wiki/

@@ -29,7 +29,7 @@ documents   capture -> ingest ----------------------------------> compile -> acc
 chats       capture -> ingest -> triage -> optional grouping ----> compile -> access
 ```
 
-See [Architecture](docs/architecture.md) for how the pipeline and storage work under the hood.
+See [Architecture](docs/architecture.md) for the processing pipeline and [Data lifecycle](docs/lifecycle.md#where-data-lives) for the vault layout.
 
 ## Installation
 
@@ -96,10 +96,10 @@ See [Querying over MCP](docs/mcp.md) for more details and tool reference.
 ## Documentation
 
 - [Querying over MCP](docs/mcp.md): configure desktop AI clients and query tools.
-- [Architecture](docs/architecture.md): pipeline execution model and on-disk layout.
+- [Architecture](docs/architecture.md): document processing, wiki compilation, and model responsibilities.
 - [Contributing](CONTRIBUTING.md): set up, run, and test the app from source.
-- [Wiki structure](docs/wiki-structure.md): vault directory layout, metadata conventions, and link semantics.
-- [Data lifecycle and deletion](docs/lifecycle.md): re-imports, deletion, and recovery.
+- [Wiki structure](docs/wiki-structure.md): wiki directory layout, metadata conventions, and link semantics.
+- [Data lifecycle](docs/lifecycle.md): vault layout, re-imports, removal, and wiki history.
 
 ## License
 
