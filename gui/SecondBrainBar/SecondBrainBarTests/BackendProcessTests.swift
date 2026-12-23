@@ -9,8 +9,8 @@ final class BackendProcessTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let missing = directory.appending(path: "backend/bin/python")
-        let link = directory.appending(path: "python-link")
+        let missing = directory.appending(path: "Contents/MacOS/second-brain")
+        let link = directory.appending(path: "backend-link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: missing)
         for launcher in [missing, link] {
             let backend = BackendProcess(launcher: launcher)

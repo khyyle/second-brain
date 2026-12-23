@@ -11,7 +11,7 @@ import httpx
 from huggingface_hub import constants, hf_hub_download, try_to_load_from_cache
 from huggingface_hub.utils import tqdm
 
-from second_brain.apps.inference.catalog import LocalModel
+from second_brain.apps.inference.catalog import ModelArtifact
 from second_brain.apps.inference.errors import InferenceUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -33,13 +33,13 @@ class ModelFiles:
         self.directory = directory if directory is not None else Path(constants.HF_HUB_CACHE)
         self._verified: dict[Path, tuple[str, int, int, int]] = {}
 
-    def cached_path(self, model: LocalModel) -> Path | None:
+    def cached_path(self, model: ModelArtifact) -> Path | None:
         """
         Locate a cached artifact without making a network request.
 
         Parameters
         ----------
-        model: LocalModel
+        model: ModelArtifact
             Pinned model artifact to locate.
 
         Returns
@@ -55,14 +55,14 @@ class ModelFiles:
         )
         return Path(cached) if isinstance(cached, str) else None
 
-    def ensure(self, model: LocalModel, progress: ModelProgress | None = None) -> Path:
+    def ensure(self, model: ModelArtifact, progress: ModelProgress | None = None) -> Path:
         """
         Prepare a verified model file, downloading one replacement if the cached file
         is corrupt. Replacing a file requires a connection.
 
         Parameters
         ----------
-        model: LocalModel
+        model: ModelArtifact
             Pinned model artifact.
         progress: ModelProgress | None
             Receives phase (downloading or verifying), completed bytes, and total bytes.
@@ -97,7 +97,9 @@ class ModelFiles:
             )
         return path
 
-    def _download(self, model: LocalModel, progress: ModelProgress | None, *, force: bool) -> Path:
+    def _download(
+        self, model: ModelArtifact, progress: ModelProgress | None, *, force: bool
+    ) -> Path:
         if progress is not None:
             progress("downloading", 0, model.size)
         try:
@@ -121,7 +123,9 @@ class ModelFiles:
                 "Check the connection and available storage, then retry."
             ) from exc
 
-    def _is_verified(self, path: Path, model: LocalModel, progress: ModelProgress | None) -> bool:
+    def _is_verified(
+        self, path: Path, model: ModelArtifact, progress: ModelProgress | None
+    ) -> bool:
         if progress is not None:
             progress("verifying", 0, model.size)
         try:

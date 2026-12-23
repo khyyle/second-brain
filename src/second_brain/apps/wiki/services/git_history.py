@@ -1,7 +1,9 @@
 """Git checkpoints, history, rollback, and rename detection for the wiki."""
 
 import logging
+import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,11 +35,21 @@ class WikiCommit:
 
 def _git(wiki_dir: Path, *args: str) -> str:
     """Run a git command in the wiki repo and return its stdout."""
+    executable = "git"
+    env = None
+    if getattr(sys, "frozen", False):
+        # Git can launch itself again (e.g. maintenance after a commit). Keep both
+        # calls inside the bundle without changing PATH for unrelated processes.
+        directory = Path(sys.executable).parent
+        executable = str(directory / "git")
+        env = {**os.environ, "GIT_EXEC_PATH": str(directory)}
     try:
         result = subprocess.run(
-            ["git", *args], cwd=wiki_dir, capture_output=True, text=True, check=True
+            [executable, *args], cwd=wiki_dir, env=env, capture_output=True, text=True, check=True
         )
     except FileNotFoundError as exc:
+        if env is not None:
+            raise WikiRepoError("Bundled Git is missing. Reinstall Second Brain.") from exc
         raise WikiRepoError("git is not installed or not on PATH") from exc
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or "").strip() or f"git {' '.join(args)} failed"

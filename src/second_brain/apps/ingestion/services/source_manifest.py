@@ -281,7 +281,7 @@ class Manifest:
         page_hash: str
             SHA-256 of the page's rendered PNG bytes.
         parse_lane: str
-            Parser used for this page (e.g. `"chandra"`).
+            Parser used for this page (e.g. `"ocr"`).
         raw_markdown: str
             Markdown extracted by the parser for this single page.
 

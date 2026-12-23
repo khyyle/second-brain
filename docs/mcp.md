@@ -14,7 +14,7 @@ uv run second-brain mcp install --target chatgpt-desktop
 uv run second-brain mcp install --target cursor
 ```
 
-The installer requires the target application to be installed and will error otherwise. Installation preserves other client settings and records the selected vault and port. Restart the assistant after connecting it.
+The installer requires the target application to be installed and will error otherwise. Installation preserves other client settings and records the selected vault and port. Restart the assistant after connecting it. If you move or rename Second Brain, reconnect the assistant in Settings.
 
 ## Finding pages
 

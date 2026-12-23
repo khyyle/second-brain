@@ -53,6 +53,8 @@ Run these from the repo root:
 | `make pi-test` | Test the Pi provider adapter after `make setup-pi` |
 | `make gui-test` | Run Swift tests |
 | `make gui-smoke` | Test the Swift client against the real backend in a temporary vault |
+| `make package` | Build `dist/Second Brain.app` without installing it |
+| `make package-test` | Test a relocated copy of the built app offline |
 | `make backend-check` | Validate the Django configuration |
 
 `mypy` is kept out of `make check` on purpose: the strict settings in `pyproject.toml` are not yet satisfied repo-wide, so it runs as a separate opt-in target until the type annotations are clean.

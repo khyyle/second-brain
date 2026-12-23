@@ -34,7 +34,7 @@ Directory conventions:
 - **Vault:** `SECOND_BRAIN_VAULT` from the process environment, defaulting to `~/second-brain`.
 - **Address:** `http://127.0.0.1:<port>/v1`, with `SECOND_BRAIN_PORT` defaulting to `8000`.
 - **Authentication:** the bearer token stored in the selected vault's `.backend/api-token` file.
-- **Backend:** the app reuses a responding backend or starts one from `~/Library/Application Support/Second Brain/backend`. It stops only its own backend on quit. In development, `make dev` starts the checkout’s backend before launching the GUI.
+- **Backend:** the app reuses a responding backend or starts `Contents/MacOS/second-brain` inside its own bundle. It stops only its own backend on quit. In development, `make dev` starts the checkout’s backend before launching the GUI.
 
 ## Dependencies
 

@@ -35,8 +35,8 @@ See [Architecture](docs/architecture.md) for how the pipeline and storage work u
 
 ### Prerequisites
 
-- An Apple Silicon Mac (M1 or later) with roughly 16 GB of unified memory recommended (local models use 4 to 6 GB while active).
-- Around 10 GB of free disk space for dependencies and local models.
+- An Apple Silicon Mac running macOS 15 or later. 16 GB of unified memory recommended.
+- Allow about 20 GB of free disk space for the source build, app, and default models.
 - Xcode Command Line Tools (`xcode-select --install`) for Git and Swift, and [uv](https://docs.astral.sh/uv/) for Python.
 
 ### Install
@@ -48,6 +48,8 @@ git clone https://github.com/khyyle/second-brain.git
 cd second-brain
 ./install.sh
 ```
+
+The installer builds and installs a standalone app in `/Applications`. The app downloads models as needed and stores them outside the app bundle.
 
 ## First run
 

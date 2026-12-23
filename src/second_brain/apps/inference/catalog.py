@@ -7,40 +7,23 @@ ModelPurpose = Literal["generation", "embedding"]
 
 
 @dataclass(frozen=True)
-class LocalModel:
-    """An immutable model artifact and its execution settings.
+class ModelArtifact:
+    """One file in a pinned Hugging Face snapshot, with its digest and byte size."""
 
-    Parameters
-    ----------
-    name: str
-        Model identifier reported by the worker and used as its HTTP model alias.
     title: str
-        Display name.
-    purpose: ModelPurpose
-        Supported operation.
-    repository: str
-        Public Hugging Face repository.
-    revision: str
-        Repository commit containing the artifact.
-    filename: str
-        GGUF filename within the repository.
-    sha256: str
-        Expected SHA-256 digest of the complete GGUF file.
-    size: int
-        Expected file size in bytes.
-    context_tokens: int
-        Token capacity allocated by the runtime. Generation shares this capacity
-        between prompt and output; embeddings use it for the input.
-    """
-
-    name: str
-    title: str
-    purpose: ModelPurpose
     repository: str
     revision: str
     filename: str
     sha256: str
     size: int
+
+
+@dataclass(frozen=True)
+class LocalModel(ModelArtifact):
+    """A GGUF file plus its HTTP alias, worker role and runtime context budget."""
+
+    name: str
+    purpose: ModelPurpose
     context_tokens: int
 
 

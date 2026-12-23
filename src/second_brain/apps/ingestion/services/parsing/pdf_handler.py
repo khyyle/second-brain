@@ -1,18 +1,8 @@
 """PDF ingestion handler: per-page routing and parsing.
 
-Routing is per-page (see `parsing/router.py`): each page is classified
-as born-digital (Docling) or handwritten/scanned (Chandra). Three
-shapes result:
-
-- all typed   -> Docling on the whole document (fast, full structure)
-- all handwritten -> Chandra with per-page caching
-- hybrid      -> Docling for the typed pages + Chandra for the
-                 handwritten pages, merged back in page order
-
-The Chandra lane is ingestion-aware: when a manifest is provided, it
-hashes each rendered page and reuses cached OCR output for any page
-whose bytes match a prior parse, so Goodnotes-style "re-exported the
-whole notebook because I edited one page" cycles stay cheap.
+Born-digital pages use Docling. Handwritten and scanned pages use local
+OCR with per-page caching so editing one page of an exported notebook
+does not force OCR of the whole file. Mixed results retain page order.
 """
 
 from __future__ import annotations
@@ -22,14 +12,16 @@ import hashlib
 import importlib.util
 import logging
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from asgiref.sync import sync_to_async
 
-from second_brain.apps.ingestion.services.parsing.chandra_parser import (
+from second_brain.apps.ingestion.services.parsing.ocr_parser import (
     PAGE_SEPARATOR,
+    LightOnParser,
     RenderedPage,
-    assemble_chandra_result,
+    assemble_ocr_result,
 )
 from second_brain.apps.ingestion.services.parsing.parsed_output import write_parse_output
 from second_brain.apps.ingestion.services.parsing.parser_protocol import (
@@ -40,18 +32,17 @@ from second_brain.apps.ingestion.services.parsing.parser_protocol import (
 from second_brain.apps.ingestion.services.parsing.pdf_routing import classify_pdf_pages
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.errors import SecondBrainError
-from second_brain.pipeline_config import PipelineConfig
+from second_brain.pipeline_config import OCRPrecision, PipelineConfig
 
 logger = logging.getLogger(__name__)
 
 # Module-level singletons — parsers are expensive to initialize (model loading),
 # so we create them once and reuse across files within a single process.
 _docling_parser = None
-_chandra_parser = None
 
 _INSTALL_HINTS = {
     ParseLane.DOCLING: "docling (install with: uv pip install docling)",
-    ParseLane.CHANDRA: "mlx-vlm + chandra-ocr (install with: uv pip install mlx-vlm chandra-ocr)",
+    ParseLane.OCR: "mlx-vlm on Apple Silicon",
 }
 
 
@@ -108,7 +99,7 @@ def check_parser_available(lane: ParseLane) -> None:
     """
     module_map = {
         ParseLane.DOCLING: "docling",
-        ParseLane.CHANDRA: "mlx_vlm",
+        ParseLane.OCR: "mlx_vlm",
     }
     module_name = module_map.get(lane)
     if module_name is None:
@@ -129,26 +120,13 @@ def _get_docling():  # type: ignore[no-untyped-def]
     return _docling_parser
 
 
-def _get_chandra(config: PipelineConfig):  # type: ignore[no-untyped-def]
-    """Lazy-load the (MLX) Chandra parser singleton at the configured precision."""
-    global _chandra_parser
-    if _chandra_parser is None:
-        from second_brain.apps.ingestion.services.parsing.chandra_parser import ChandraParser
-
-        _chandra_parser = ChandraParser(precision=config.parsing.chandra_precision)
-    return _chandra_parser
+@lru_cache(maxsize=1)
+def _get_ocr(precision: OCRPrecision) -> LightOnParser:
+    """Keep only the current quantization resident between files."""
+    return LightOnParser(precision)
 
 
-def _render_pdf_pages(file_path: Path) -> list[RenderedPage]:
-    """Rasterize PDF pages (parser-agnostic; uses PyMuPDF, loads no model)."""
-    from second_brain.apps.ingestion.services.parsing.chandra_parser import ChandraParser
-
-    return ChandraParser.render_pdf_pages(file_path)
-
-
-def _hash_bytes(data: bytes) -> str:
-    """SHA-256 a byte string and return the hex digest."""
-    return hashlib.sha256(data).hexdigest()
+_render_pdf_pages = LightOnParser.render_pdf_pages
 
 
 def _hash_text(text: str) -> str:
@@ -163,10 +141,8 @@ def _handwriting_pages_cached(
 ) -> tuple[list[str], CacheStats]:
     """OCR handwritten pages via the configured parser, reusing the page cache.
 
-    The cacheable unit is a single rendered page keyed by the SHA-256 of
-    its PNG bytes; a cache hit is reused regardless of which parser
-    produced it. Only misses hit the model. With ``manifest=None`` every
-    page is OCR'd.
+    Reuse unchanged page images across OCR model upgrades. With
+    ``manifest=None`` every page is OCR'd.
 
     Parameters
     ----------
@@ -189,16 +165,16 @@ def _handwriting_pages_cached(
     PageParseError
         The parser failed on a page. No new pages from this batch are cached.
     """
-    parser = _get_chandra(config)
-    lane = ParseLane.CHANDRA.value
     if not pages:
         return [], CacheStats(pages_total=0, pages_from_cache=0)
+    parser = _get_ocr(config.parsing.ocr_precision)
+    lane = ParseLane.OCR.value
 
     if manifest is None:
         results = parser.parse_pages(pages)
         return results, CacheStats(pages_total=len(pages), pages_from_cache=0)
 
-    page_hashes = [_hash_bytes(p.png_bytes) for p in pages]
+    page_hashes = [hashlib.sha256(page.png_bytes).hexdigest() for page in pages]
     cached: list[str | None] = [
         c.raw_markdown if (c := manifest.get_cached_page(h)) is not None else None
         for h in page_hashes
@@ -256,7 +232,7 @@ async def _parse_handwritten_with_cache(
         return _empty_result(file_path), CacheStats(pages_total=0, pages_from_cache=0)
 
     results, stats = await sync_to_async(_handwriting_pages_cached)(rendered, manifest, config)
-    result = assemble_chandra_result(file_path, rendered, results)
+    result = assemble_ocr_result(file_path, rendered, results)
     return result, stats
 
 
@@ -267,7 +243,7 @@ def _empty_result(file_path: Path) -> ParseResult:
         blocks=[],
         metadata={
             "source": str(file_path),
-            "parse_lane": ParseLane.CHANDRA.value,
+            "parse_lane": ParseLane.OCR.value,
             "pages": 0,
         },
     )
@@ -277,7 +253,7 @@ def _docling_pages_markdown(result: ParseResult) -> dict[int, str]:
     """Group a Docling result's blocks into per-page markdown.
 
     Used only for hybrid documents, where typed pages come from Docling
-    and handwritten pages from Chandra and the two are merged in page
+    and handwritten pages from OCR and the two are merged in page
     order. Reconstructs light markdown (headings, list items) from the
     block stream; pure-Docling documents still use Docling's richer
     whole-document ``export_to_markdown`` instead.
@@ -343,8 +319,8 @@ async def _parse_routed(
         check_parser_available(ParseLane.DOCLING)
         return await _get_docling().parse(str(file_path)), None
 
-    if distinct == {ParseLane.CHANDRA}:
-        check_parser_available(ParseLane.CHANDRA)
+    if distinct == {ParseLane.OCR}:
+        check_parser_available(ParseLane.OCR)
         return await _parse_handwritten_with_cache(file_path, manifest, config)
 
     return await _parse_hybrid(file_path, page_lanes, manifest, config)
@@ -380,25 +356,25 @@ async def _parse_hybrid(
         Cache stats for the handwritten pages only.
     """
     check_parser_available(ParseLane.DOCLING)
-    check_parser_available(ParseLane.CHANDRA)
+    check_parser_available(ParseLane.OCR)
 
     rendered = _render_pdf_pages(file_path)
 
     docling_md = _docling_pages_markdown(await _get_docling().parse(str(file_path)))
 
-    chandra_indices = [i for i, lane in enumerate(page_lanes) if lane == ParseLane.CHANDRA]
-    chandra_pages = [rendered[i] for i in chandra_indices]
-    chandra_results, stats = await sync_to_async(_handwriting_pages_cached)(
-        chandra_pages, manifest, config
+    ocr_indices = [i for i, lane in enumerate(page_lanes) if lane == ParseLane.OCR]
+    ocr_pages = [rendered[i] for i in ocr_indices]
+    ocr_results, stats = await sync_to_async(_handwriting_pages_cached)(
+        ocr_pages, manifest, config
     )
-    chandra_by_index = dict(zip(chandra_indices, chandra_results, strict=True))
+    ocr_by_index = dict(zip(ocr_indices, ocr_results, strict=True))
 
     md_parts: list[str] = []
     blocks: list[ParseBlock] = []
     for i, lane in enumerate(page_lanes):
         page_number = i + 1
-        if lane == ParseLane.CHANDRA:
-            page_md = chandra_by_index[i]
+        if lane == ParseLane.OCR:
+            page_md = ocr_by_index[i]
         else:
             page_md = docling_md.get(page_number, "")
         md_parts.append(page_md)
@@ -432,10 +408,10 @@ async def process_pdf(
 ) -> PdfIngestResult:
     """Process a PDF through the appropriate parse lane with caching.
 
-    Classifies each page (Docling for typed, Chandra for
+    Classifies each page (Docling for typed, OCR for
     handwritten/scanned) and parses accordingly, unless `force_lane`
     pins the whole document to one lane. When `manifest` is supplied,
-    Chandra pages reuse the per-page cache and the function reports
+    OCR pages reuse the per-page cache and the function reports
     whether the assembled markdown is identical to a previously stored
     run.
 
@@ -448,7 +424,7 @@ async def process_pdf(
     config: PipelineConfig
         Application config (parser choices).
     force_lane: str | None
-        If `"chandra"` or `"docling"`, skip per-page routing and use
+        If `"ocr"` or `"docling"`, skip per-page routing and use
         this parser for the whole document. Comes from
         `SourceConfig.force_parse_lane`.
     manifest: Manifest | None
@@ -460,7 +436,7 @@ async def process_pdf(
     PdfIngestResult
         Parse result, output path, the assembled-markdown hash, a
         flag indicating whether the content was unchanged from a prior
-        run, and Chandra cache stats (or `None` for the Docling lane).
+        run, and OCR cache stats (or `None` for the Docling lane).
 
     Raises
     ------
@@ -479,7 +455,7 @@ async def process_pdf(
             check_parser_available(forced_lane)
             result = await _get_docling().parse(str(file_path))
         else:
-            check_parser_available(ParseLane.CHANDRA)
+            check_parser_available(ParseLane.OCR)
             result, cache_stats = await _parse_handwritten_with_cache(file_path, manifest, config)
     else:
         page_lanes = classify_pdf_pages(file_path)

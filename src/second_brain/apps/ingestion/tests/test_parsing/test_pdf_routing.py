@@ -1,4 +1,4 @@
-"""Tests for per-page routing and hybrid Docling+Chandra merging."""
+"""Tests for per-page routing and hybrid Docling/OCR merging."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from second_brain.apps.ingestion.services.parsing import pdf_handler
-from second_brain.apps.ingestion.services.parsing.chandra_parser import RenderedPage
+from second_brain.apps.ingestion.services.parsing.ocr_parser import RenderedPage
 from second_brain.apps.ingestion.services.parsing.parser_protocol import (
     PageParseError,
     ParseBlock,
@@ -19,8 +19,8 @@ from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.pipeline_config import PipelineConfig
 
 
-class FakeChandra:
-    """Chandra stub that records which pages it OCRs."""
+class FakeOCR:
+    """Record which pages reach OCR."""
 
     def __init__(self, pages: list[RenderedPage]) -> None:
         self._pages = pages
@@ -31,7 +31,7 @@ class FakeChandra:
 
     def parse_pages(self, pages: list[RenderedPage]) -> list[str]:
         self.parsed.append(list(pages))
-        return [f"CHANDRA-p{p.page_number}" for p in pages]
+        return [f"OCR-p{p.page_number}" for p in pages]
 
 
 class FakeDocling:
@@ -66,18 +66,14 @@ def _rendered(n: int) -> list[RenderedPage]:
 def _install_routing_fakes(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    chandra: FakeChandra | FailingChandra | None = None,
+    ocr: FakeOCR | None = None,
     docling: FakeDocling | None = None,
     lanes: list[ParseLane] | None = None,
 ) -> None:
     """Install parser stubs and page classification mock for routing tests."""
-    if chandra is not None:
-        monkeypatch.setattr(pdf_handler, "_get_chandra", lambda config=None: chandra)
-        monkeypatch.setattr(
-            pdf_handler,
-            "_render_pdf_pages",
-            lambda _p: chandra.render_pdf_pages(_p),
-        )
+    if ocr is not None:
+        monkeypatch.setattr(pdf_handler, "_get_ocr", lambda precision: ocr)
+        monkeypatch.setattr(pdf_handler, "_render_pdf_pages", ocr.render_pdf_pages)
     if docling is not None:
         monkeypatch.setattr(pdf_handler, "_get_docling", lambda: docling)
     if lanes is not None:
@@ -85,30 +81,29 @@ def _install_routing_fakes(
     monkeypatch.setattr(pdf_handler, "check_parser_available", lambda _lane: None)
 
 
-def test_hybrid_merges_docling_and_chandra_in_page_order(
+def test_hybrid_merges_docling_and_ocr_in_page_order(
     config: PipelineConfig,
     manifest: Manifest,
     pdf_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pages 1,3 handwritten -> Chandra; page 2 typed -> Docling; merged in order."""
+    """Pages 1,3 handwritten -> OCR; page 2 typed -> Docling; merged in order."""
     pages = _rendered(3)
-    fake_chandra = FakeChandra(pages)
+    fake_ocr = FakeOCR(pages)
     fake_docling = FakeDocling(typed_pages=[2])
 
     _install_routing_fakes(
         monkeypatch,
-        chandra=fake_chandra,
+        ocr=fake_ocr,
         docling=fake_docling,
-        lanes=[ParseLane.CHANDRA, ParseLane.DOCLING, ParseLane.CHANDRA],
+        lanes=[ParseLane.OCR, ParseLane.DOCLING, ParseLane.OCR],
     )
 
     ingest = process_pdf_sync(pdf_path, config.raw_dir / "documents", config, manifest=manifest)
     md = ingest.result.markdown
 
-    assert md.index("CHANDRA-p1") < md.index("DOCLING-p2") < md.index("CHANDRA-p3")
-    # Chandra only ran on the two handwritten pages, not the typed one.
-    assert sum(len(batch) for batch in fake_chandra.parsed) == 2
+    assert md.index("OCR-p1") < md.index("DOCLING-p2") < md.index("OCR-p3")
+    assert sum(len(batch) for batch in fake_ocr.parsed) == 2
     assert ingest.result.metadata["parse_lane"] == "hybrid"
     assert ingest.cache_stats is not None
     assert ingest.cache_stats.pages_total == 2
@@ -120,13 +115,13 @@ def test_all_typed_uses_docling_whole_doc(
     pdf_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A fully typed PDF should go straight through Docling, no Chandra."""
-    fake_chandra = FakeChandra(_rendered(2))
+    """A fully typed PDF should go straight through Docling, no OCR."""
+    fake_ocr = FakeOCR(_rendered(2))
     fake_docling = FakeDocling(typed_pages=[1, 2])
 
     _install_routing_fakes(
         monkeypatch,
-        chandra=fake_chandra,
+        ocr=fake_ocr,
         docling=fake_docling,
         lanes=[ParseLane.DOCLING, ParseLane.DOCLING],
     )
@@ -134,52 +129,41 @@ def test_all_typed_uses_docling_whole_doc(
     ingest = process_pdf_sync(pdf_path, config.raw_dir / "documents", config, manifest=manifest)
 
     assert fake_docling.parse_calls == 1
-    assert fake_chandra.parsed == []
+    assert fake_ocr.parsed == []
     assert ingest.cache_stats is None
 
 
-def test_all_handwritten_uses_chandra_with_cache(
+def test_all_handwritten_uses_ocr_with_cache(
     config: PipelineConfig,
     manifest: Manifest,
     pdf_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A fully handwritten PDF should route every page to Chandra."""
+    """A fully handwritten PDF should route every page to OCR."""
     pages = _rendered(3)
-    fake_chandra = FakeChandra(pages)
+    fake_ocr = FakeOCR(pages)
     fake_docling = FakeDocling(typed_pages=[])
 
     _install_routing_fakes(
         monkeypatch,
-        chandra=fake_chandra,
+        ocr=fake_ocr,
         docling=fake_docling,
-        lanes=[ParseLane.CHANDRA] * 3,
+        lanes=[ParseLane.OCR] * 3,
     )
 
     ingest = process_pdf_sync(pdf_path, config.raw_dir / "documents", config, manifest=manifest)
 
     assert fake_docling.parse_calls == 0
-    assert sum(len(b) for b in fake_chandra.parsed) == 3
+    assert sum(len(b) for b in fake_ocr.parsed) == 3
     assert ingest.cache_stats is not None
     assert ingest.cache_stats.pages_total == 3
 
 
-class FailingChandra:
-    """Chandra stub that raises on the second page (fail-fast)."""
-
-    def __init__(self, pages: list[RenderedPage]) -> None:
-        self._pages = pages
-        self.parsed: list[list[RenderedPage]] = []
-
-    def render_pdf_pages(self, _file_path: Path) -> list[RenderedPage]:
-        return list(self._pages)
-
+class FailingOCR(FakeOCR):
     def parse_pages(self, pages: list[RenderedPage]) -> list[str]:
-        self.parsed.append(list(pages))
-        for page in pages:
-            if page.page_number == 2:
-                raise PageParseError("Chandra failed on page 2")
-        return [f"CHANDRA-p{p.page_number}" for p in pages]
+        if any(page.page_number == 2 for page in pages):
+            raise PageParseError("OCR failed on page 2")
+        return super().parse_pages(pages)
 
 
 def test_failed_page_raises_and_is_not_cached(
@@ -194,12 +178,12 @@ def test_failed_page_raises_and_is_not_cached(
     page from the failed batch is cached; a retry re-OCRs cleanly.
     """
     pages = _rendered(2)
-    failing = FailingChandra(pages)
+    failing = FailingOCR(pages)
 
     _install_routing_fakes(
         monkeypatch,
-        chandra=failing,
-        lanes=[ParseLane.CHANDRA] * 2,
+        ocr=failing,
+        lanes=[ParseLane.OCR] * 2,
     )
 
     with pytest.raises(PageParseError):
@@ -209,7 +193,7 @@ def test_failed_page_raises_and_is_not_cached(
     assert manifest.page_cache_size() == 0
 
 
-def test_hybrid_reuses_chandra_page_cache(
+def test_hybrid_reuses_ocr_page_cache(
     config: PipelineConfig,
     manifest: Manifest,
     pdf_path: Path,
@@ -218,21 +202,21 @@ def test_hybrid_reuses_chandra_page_cache(
     """Second hybrid run with unchanged handwritten pages does no OCR."""
     pages = _rendered(2)
     fake_docling = FakeDocling(typed_pages=[1])
-    first_chandra = FakeChandra(pages)
+    first_ocr = FakeOCR(pages)
 
     _install_routing_fakes(
         monkeypatch,
-        chandra=first_chandra,
+        ocr=first_ocr,
         docling=fake_docling,
-        lanes=[ParseLane.DOCLING, ParseLane.CHANDRA],
+        lanes=[ParseLane.DOCLING, ParseLane.OCR],
     )
     process_pdf_sync(pdf_path, config.raw_dir / "documents", config, manifest=manifest)
-    assert sum(len(b) for b in first_chandra.parsed) == 1  # page 2 OCR'd once
+    assert sum(len(b) for b in first_ocr.parsed) == 1  # page 2 OCR'd once
 
-    second_chandra = FakeChandra(pages)
-    monkeypatch.setattr(pdf_handler, "_get_chandra", lambda config=None: second_chandra)
+    second_ocr = FakeOCR(pages)
+    monkeypatch.setattr(pdf_handler, "_get_ocr", lambda precision: second_ocr)
     ingest = process_pdf_sync(pdf_path, config.raw_dir / "documents", config, manifest=manifest)
 
-    assert second_chandra.parsed == []  # fully served from cache
+    assert second_ocr.parsed == []  # fully served from cache
     assert ingest.cache_stats is not None
     assert ingest.cache_stats.pages_from_cache == 1
