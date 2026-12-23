@@ -16,20 +16,39 @@
 - **Curated taxonomy and health tracking.** The app tracks unwritten concepts (topics linked by existing pages that do not have their own note yet), orphan notes with no references, and potential duplicates. You can also rename, merge, or delete domain tags across the entire vault to keep your vocabulary focused.
 - **Background monitoring and automatic intake.** Point the app at folders where you regularly save papers, slides, or notes. Second Brain watches them in the background, ingesting and staging them for compilation automatically.
 - **Local parsing and bounded build cost.** Typed PDFs, scans, and handwritten notes are converted into clean Markdown locally on Apple Silicon for free. You can preview estimated compilation costs and set a dollar spend cap per build.
+- **Provider integration.** Second Brain supports Anthropic, OpenAI, Google, OpenRouter, other providers, and BYOK through [Pi](https://github.com/earendil-works/pi) for compilation.
 
 ## How it works
 
 1. **Ingest**: Drop files into the app or save them into watched folders. Local parsing models extract clean Markdown on your Mac (including handwriting and layout OCR). When you import chat history, a local model filters out low-value chats.
 2. **Review**: Staged sources appear in the menu bar app with cost estimates. You can inspect parsed files, remove sources you do not want, or group related chats and adjust those groups before building.
-3. **Compile**: A cloud model agent inspects your existing wiki to understand what you already know, updates existing concept pages with new material, adds new pages, and wires bidirectional links and prerequisites.
-4. **Access**: The resulting pages update directly in Obsidian. Connected desktop agents (Claude, Cursor, ChatGPT) can query the graph through MCP and write new discoveries back.
+3. **Compile**: When you choose **Build wiki**, the selected model can search for related pages, update them with information from your sources, and create new pages with links to their prerequisites.
+4. **Access**: Open the wiki in Obsidian or connect a desktop assistant through MCP to ask questions about your notes.
 
-```
-documents   capture -> ingest ----------------------------------> compile -> access
-chats       capture -> ingest -> triage -> optional grouping ----> compile -> access
-```
+## What you get
 
-See [Architecture](docs/architecture.md) for how the pipeline and storage work under the hood.
+A single wiki page can draw on several documents and conversations, even if you import them months apart. By default, Second Brain stores your knowledge base as standard Markdown files in `~/second-brain/wiki/`. You can open this folder as an Obsidian vault.
+
+- Pages are grouped by type into **concepts**, **problems**, **papers**, **projects**, and **insights**, and linked together with `[[wikilinks]]`.
+- YAML front matter on every page tracking prerequisite concepts to read first, relevant subject domains, and citations back to the files that produced them.
+- Second Brain generates a main index, an index for each subject, and a list of missing topics (`gaps.md`) under `_views/`.
+- Obsidian renders LaTeX equations and formatted tables directly in your notes.
+
+<p align="center">
+  <img src="docs/images/wiki-graph.png" width="520" alt="The compiled wiki in Obsidian's graph view">
+</p>
+
+See [Wiki structure](docs/wiki-structure.md) for an example of a compiled page and how it relates to other pages.
+
+Connecting via MCP gives desktop assistants access to the same graph. Assistants can search your notes by meaning or keyword, follow prerequisite chains, and trace citations back to your sources.
+
+You can also ask an assistant to save an explanation, solution, or observation from your conversation--Second Brain stages the note as a new source for you to review before the next build.
+
+<p align="center">
+  <img src="docs/images/settings-mcp-buttons.png" width="520" alt="MCP integration buttons in settings">
+</p>
+
+See [Querying over MCP](docs/mcp.md) for setup instructions and the available tools.
 
 ## Installation
 
@@ -61,8 +80,6 @@ Launch Second Brain from Applications, then click its menu bar icon:
 4. Click **Build wiki** to compile your staged sources into pages.
 5. Open `~/second-brain/wiki/` in Obsidian, or connect Claude Desktop, ChatGPT Desktop, or Cursor over MCP.
 
-See [Using the app](docs/using-the-app.md) for a complete walkthrough .
-
 ## Supported sources
 
 Drop any of these on the app, or copy them into `~/second-brain/drops/`:
@@ -73,37 +90,13 @@ Drop any of these on the app, or copy them into `~/second-brain/drops/`:
 
 > Only ChatGPT's export format is supported. Exports from other assistants will not work.
 
-
-## What you get
-
-The knowledge base is stored at `~/second-brain/wiki/` as standard Markdown files. Open the folder as an Obsidian vault to explore:
-
-- One page per topic written and filed by type into **concepts**, **problems**, **papers**, **projects**, or **insights**, linked together with `[[wikilinks]]`.
-- YAML front matter on every page tracking prerequisite concepts to read first, relevant subject domains, and citations back to the files that produced them.
-- Automatically generated navigation under `_views/`, including a home index, overview pages for each domain, and a list of unwritten concept gaps (`gaps.md`).
-- Standard LaTeX math blocks and formatted tables that render natively in Obsidian.
-
-<p align="center">
-  <img src="docs/images/wiki-graph.png" width="520" alt="The compiled wiki in Obsidian's graph view">
-</p>
-
-Connecting via MCP gives desktop agents access to the same graph. Assistants can search your notes by meaning or keyword, follow links across concepts, trace citations back to raw sources, and write new notes directly back into the vault. In Settings, click then refresh the corresponding assistant to install the Second Brain MCP. 
-
-<p align="center">
-  <img src="docs/images/settings-mcp-buttons.png" width="520" alt="MCP integration buttons in settings">
-</p>
-
-See [Querying over MCP](docs/mcp.md) for more details and tool reference.
-
 ## Documentation
 
-- [Using the app](docs/using-the-app.md): walk through day to day use of the menu bar app.
-- [Command line](docs/cli.md): manage the pipeline and inspect vault status from the terminal.
 - [Querying over MCP](docs/mcp.md): configure desktop AI clients and query tools.
-- [Architecture](docs/architecture.md): pipeline execution model and on-disk layout.
+- [Architecture](docs/architecture.md): document processing, wiki compilation, and model responsibilities.
 - [Contributing](CONTRIBUTING.md): set up, run, and test the app from source.
-- [Wiki structure](docs/wiki-structure.md): vault directory layout, metadata conventions, and link semantics.
-- [Data lifecycle and deletion](docs/lifecycle.md): content hashing, caching, and recovery behavior.
+- [Wiki structure](docs/wiki-structure.md): wiki directory layout, metadata conventions, and link semantics.
+- [Data lifecycle](docs/lifecycle.md): vault layout, re-imports, removal, and wiki history.
 
 ## License
 

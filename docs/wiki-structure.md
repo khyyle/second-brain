@@ -1,77 +1,156 @@
 # Wiki structure
 
-This document explains what the wiki contains, how it works, and the structure it gives. For the full vault layout and the rest of the pipeline's files, see [architecture](architecture.md#where-data-lives).
+## Sources and wiki pages
 
-## The wiki
+Second Brain saves the Markdown it extracts from each file or conversation as a **source** in `raw/`. The pages in `wiki/` organize that information by topic. One source can contribute to several pages, and one page can draw on several sources.
 
-The wiki is the `wiki/` subtree of the vault root. It contains plain Markdown, so it opens directly as an Obsidian vault.
+Suppose your linear algebra notes derive the singular value decomposition (SVD) from the spectral theorem. You later import a paper on principal component analysis (PCA) and notes from your image compression project. The next build could add both applications to the existing page on SVD.
 
+```mermaid
+flowchart LR
+    subgraph sources["Sources"]
+        lecture["Linear algebra notes"]
+        paper["Paper on PCA"]
+        notes["Image compression notes"]
+    end
+    subgraph pages["Selected wiki pages"]
+        eigen["Eigenvalues and eigenvectors"]
+        spectral["Spectral theorem"]
+        svd["Singular value decomposition"]
+        pca["Principal component analysis"]
+        project["Image compression project"]
+    end
+    lecture --> eigen
+    lecture --> spectral
+    lecture --> svd
+    paper --> spectral
+    paper --> svd
+    paper --> pca
+    notes --> svd
+    notes --> project
 ```
-wiki/
-├── concepts/  problems/  projects/  papers/  insights/   content pages — the graph nodes
-├── _meta/
-│   └── topic_schema.yaml      content types, the domain vocabulary, and rules
-└── _views/                    generated browse aids
-    ├── index.md  gaps.md  recently-updated.md
-    └── domains/<domain>.md
+
+## Page types
+
+You can open `wiki/` as an Obsidian vault or read the Markdown files in any text editor. Each page type has its own folder. During compilation, Second Brain asks the model for additional metadata based on the page type.
+
+| Folder | Contents | Example | Optional frontmatter fields |
+| --- | --- | --- | --- |
+| `concepts/` | Definitions, theory, and derivations | Spectral theorem | `prerequisites`, `related` |
+| `problems/` | Exercises and worked examples | Computing a rank-2 approximation | `difficulty`, `concepts_tested` |
+| `projects/` | Systems you build or experiments you run | Image compression with truncated SVD | `status`, `concepts_used` |
+| `papers/` | A paper's argument, findings, and limitations | A comparison of algorithms for PCA | `authors`, `year`, `related` |
+| `insights/` | Your own observations or conclusions drawn across sources | Choosing an image compression rank by analogy with PCA | `key_takeaways` |
+
+## Anatomy of a wiki page
+
+Each page begins with **frontmatter** containing the document's metadata. For a hypothetical page `concepts/singular-value-decomposition.md`, this would look like:
+
+```markdown
+---
+title: Singular value decomposition
+type: concept
+domains:
+- mathematics
+- computer-science
+- statistics
+tags:
+- linear-algebra
+prerequisites:
+- '[[spectral-theorem]]'
+- '[[orthonormal-bases]]'
+related:
+- '[[low-rank-approximation]]'
+sources:
+- raw/documents/linear-algebra.md
+- raw/documents/pca.md
+- raw/documents/image-compression.md
+---
+
+# Singular value decomposition
+
+For a column-centered data matrix $X = U\Sigma V^\top$ with $n$ rows,
+the sample covariance matrix is
+
+$$
+\frac{X^\top X}{n-1} = V\frac{\Sigma^\top\Sigma}{n-1}V^\top.
+$$
+
+The columns of $V$ are therefore the principal directions in PCA.
+
+For a grayscale image, retaining the first $k$ terms of the SVD gives
+a [[low-rank-approximation|low-rank approximation]] of the pixel matrix.
 ```
 
-### Pages are a flat, relational graph
+- The index displays the page's `title`. Its `type` determines which folder it belongs to.
+- `sources` lists the files used to create or update the page.
 
-The five content directories are **typed buckets** that sort a page by what it *is* (a concept, a problem, a project, a paper, an insight), nothing more. These are intentionally flat, and do not contain subfolders; topical organization instead comes from two places in *each* page:
+<a name="pages-are-a-flat-relational-graph"></a>
 
-- **Frontmatter `domains`** — a list, so one page can belong to several domains (e.g. a page is both `mathematics` and `computer-science`). A folder could only file it under one; the list cannot be expressed as a path. This is why domains are metadata, not directories.
-- **`[[wikilinks]]` and backlinks** — the relationships between pages. The value of the wiki is this link graph, which is independent of where a file sits.
+## Relationships between pages
 
-The buckets were chosen to mirror the hierarchy of knowledge, minimizing redundancy and making linkage powerful. Concepts are axiomatic or foundational knowledge that the other buckets reference. Problems and projects are applications and realizations of that knowledge; holding them separately lets them refer to a concept without rewriting it. Papers are cross-cutting, both building upon concepts and feeding novel contributions back into them; they are given their own bucket so that a paper's argument (e.g. its problem, contribution, and key results) stays referenceable as a whole, while the methods it introduces live on as concepts. Insights record realizations synthesized across sources, connections that belong to no single concept.
+A **wikilink** uses the filename without the `.md` extension. For example, `[[spectral-theorem]]` links to `concepts/spectral-theorem.md` from any of the five folders.
 
-The per-domain pages under `_views/domains/` are generated from frontmatter, so a page appears under every domain it declares. This structure avoids forcing a single home for a file, which results in a queryable, traversable, and intuitive graph structure.
+A link in the body can simply mention another topic. Links in the frontmatter also tell you how the pages relate to one another.
 
-### Gaps and orphans
+- A concept's `prerequisites` tell you what to read first. Its `related` links suggest further reading.
+- On a problem page, `difficulty` is a text label such as `intermediate`, while `concepts_tested` links to the concepts the exercise tests.
+- A project's `concepts_used` links to the concepts the project applies.
 
-The wiki is deliberately allowed to link to concepts that have no page yet. A page that builds on an unwritten fundamental links it anyway, acting as a record of where that concept is needed. Obsidian renders these links muted rather than broken, and when a later build writes a page with that name, every existing reference to it resolves on its own. This can also serve as a pointer to what to add to your knowledge base next.
+The pages and their links form a **graph**. Each arrow points to the topic being referenced.
 
-- **Gaps** ("referenced but not written"): a prerequisite, related link, or body link that names a concept with no page. A gap is a concept the wiki leans on but has not written up. Ranked by how many pages reference it, the list reads as a demand-ordered "write this next" list.
-- **Orphans** ("not linked from any page"): a page nothing else links to. It is still reachable by search and the index, but linking to it from a related page makes it easier to find while browsing.
+```mermaid
+flowchart TD
+    pca["Principal component<br/>analysis"] -->|prerequisites| spectral["Spectral theorem"]
+    pca -->|related| svd["Singular value decomposition"]
+    project["Image compression<br/>project"] -->|concepts_used| svd
+    project -->|concepts_used| lowrank["Low-rank approximation<br/>(no page yet)"]
+    problem["Computing a rank-2<br/>approximation"] -->|concepts_tested| svd
+    problem -->|concepts_tested| lowrank
+    svd -->|prerequisites| spectral
+    svd -->|prerequisites| bases["Orthonormal bases"]
+    svd -->|related| lowrank
+    spectral -->|prerequisites| eigen["Eigenvalues and<br/>eigenvectors"]
+    spectral -->|prerequisites| bases
+    style lowrank stroke-dasharray: 5 5
+```
 
-Both are surfaced in the app's Overview tab. Gaps are also written to `_views/gaps.md` and queryable over MCP with `list_gaps`.
+In Obsidian, **backlinks** let you follow these relationships in reverse. Open the backlinks on the SVD page to find the PCA page, the image compression project, and the worked problem.
 
-### Domains are emergent
+<a name="domains-are-emergent"></a>
 
-A new wiki is initialized with **no domains**. Over time, the compilation agent creates domains from your content, steered to prefer broad subject areas (e.g. `finance`, `biology`) and to reuse an existing one before inventing a new one. After each build the domains it used are registered back into `topic_schema.yaml`, which therefore acts as the canonical, reusable vocabulary. Because domains are just frontmatter, an over-narrow one can be renamed, merged, or removed later without recompiling.
+## Domains
 
-## Source of truth vs. derived
+A **domain** is a broad subject area. Many topics span several subjects, so Second Brain records domains in the frontmatter rather than organizing pages into subject folders. In this example, the SVD page appears under three subjects in the index. All three entries open the same file.
 
-
-| Holds the truth                     | Derived, rebuildable from the truth                |
-| ----------------------------------- | -------------------------------------------------- |
-| The page files (frontmatter + body) | `search.db` (keyword + embedding index)            |
-| `_meta/topic_schema.yaml`           | `_views/` (index, gaps, recently-updated, domains) |
-| `raw/` parsed sources               | the link graph the MCP traverses         |
-| `manifest.db` (source, build, and job state)| — |
-
-
-Everything in the right column can be regenerated from the left. Deleting it costs only the time to rebuild.
-
-## The two databases
-
-`manifest.db` is the SQLite database for source records and job history. Django models read and write these tables, and migrations manage their schema.
-
-| Table | Holds |
+| Page | Domains |
 | --- | --- |
-| `manifest` | per-source ingestion status, content hash, parsing method |
-| `compiled` | which parsed sources have been turned into wiki pages |
-| `triage` | the kept / review / skip verdicts |
-| `page_cache` | per-PDF-page OCR cache, keyed by image hash |
-| `deferred_sources` | sources set aside by a build, with reasons and version hashes |
-| `dismissed_duplicates` | wiki page pairs dismissed from duplicate findings |
-| `build_runs` | one record per build or grouping-preview attempt: status, captured settings, progress and result |
+| Eigenvalues and eigenvectors | Mathematics |
+| Spectral theorem | Mathematics |
+| Singular value decomposition | Mathematics, computer science, statistics |
+| Principal component analysis | Mathematics, statistics |
+| Image compression project | Computer science |
 
-`search.db`: *wiki-derived index* that rebuilds from `wiki/` at any time
+- A new wiki starts with no domains. The model chooses domains based on your sources. Second Brain saves their names in `_meta/topic_schema.yaml` and asks the model to reuse them when they fit.
+- `tags` describe narrower topics such as `linear-algebra`. Only domains determine how the index groups pages.
+- You can rename, merge, or delete domains without recompiling your sources. If you remove a page's last domain, it appears under **Uncategorized** in the index.
 
-| Table | Holds |
+## Gaps and orphans
+
+When a link points to a page that doesn't exist yet, Second Brain records the missing topic as a **gap**. For example, your project notes might show how to truncate the SVD without explaining why the result is optimal in the Frobenius norm for a given rank. Linking to `[[low-rank-approximation]]` records where that explanation would be useful and guides future compilation should the necessary knowledge be ingested.
+
+- In the Overview tab, **Missing topics** ranks gaps by the number of pages that link to them. Three pages reference low-rank approximation: the project, the worked problem, and the SVD page. The links in the SVD page's frontmatter and body count only once.
+- During a build, the model sees a list of frequently referenced gaps. If a later source covers low-rank approximation and the model creates `low-rank-approximation.md`, all existing links to it resolve automatically.
+
+An **orphan** is a page that no other content page links to. In the graph above, the image compression project links to two concepts, but no arrows point to the project. It appears under **Unlinked pages** in Overview. You can still find it through search or the index.
+
+## Generated indexes
+
+Second Brain updates the Markdown files in `wiki/_views/` after each build.
+
+| File | Contents |
 | --- | --- |
-| `wiki_fts` | full-text keyword search |
-| `wiki_meta` | page metadata: title, type, domains, tags, path, hashes |
-| `wiki_vec` | embeddings for semantic search |
-| `wiki_links` | typed page-to-page link graph (prerequisite, related, tests, uses, mention) |
+| `index.md` | All pages grouped by domain |
+| `domains/<domain>.md` | Pages in a subject area grouped by type |
+| `gaps.md` | Missing topics in alphabetical order |
+| `recently-updated.md` | The 30 most recently modified pages |
