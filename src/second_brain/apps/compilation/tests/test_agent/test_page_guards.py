@@ -36,7 +36,7 @@ def test_write_page_rejects_invalid_domains(
         {"type": "concept", "title": "Energy", "body": "Body.", "domains": domains},
     )
 
-    assert response.startswith("Error: domains")
+    assert response.is_error and "domains" in response.text
     assert not (tmp_path / "wiki/concepts/energy.md").exists()
     assert not executor.changes
 
@@ -46,14 +46,14 @@ def test_write_page_requires_domains(executor: WikiToolExecutor) -> None:
         "write_page", {"type": "concept", "title": "Energy", "body": "Body."}
     )
 
-    assert response.startswith("Error: domains")
+    assert response.is_error and "domains" in response.text
     assert not executor.changes
 
 
 @pytest.mark.parametrize("body", [None, "  ", 5])
 def test_write_page_requires_a_body(executor: WikiToolExecutor, body: object) -> None:
     args = {"type": "concept", "title": "Energy", "domains": ["physics"], "body": body}
-    assert executor.execute("write_page", args).startswith("Error:")
+    assert executor.execute("write_page", args).is_error
     assert not executor.changes
 
 
@@ -79,7 +79,7 @@ def test_edit_file_rejects_frontmatter_changes(tmp_path: Path, dry_run: bool, ol
         "edit_file", {"path": "./concepts/energy.md", "old_string": old, "new_string": "Changed"}
     )
 
-    assert "set_page_meta" in response
+    assert response.is_error and "set_page_meta" in response.text
     assert page.read_text(encoding="utf-8") == original
     assert not executor.changes
 
@@ -96,7 +96,7 @@ def test_edit_file_can_still_edit_non_page_files(
         {"path": "_meta/topic_schema.yaml", "old_string": "{}", "new_string": "{physics: {}}"},
     )
 
-    assert response.startswith("Edited")
+    assert not response.is_error
     assert schema.read_text(encoding="utf-8") == "domains: {physics: {}}\n"
 
 
@@ -109,7 +109,7 @@ def test_set_page_meta_can_leave_a_page_uncategorized(
 
     response = executor.execute("set_page_meta", {"slug": "energy", "domains": []})
 
-    assert response.startswith("Updated frontmatter")
+    assert not response.is_error
     assert _parse_frontmatter(page.read_text(encoding="utf-8"))["domains"] == []
 
 
@@ -124,7 +124,7 @@ def test_write_page_does_not_infer_topic_identity_from_shared_words(
 
     response = executor.execute("write_page", arguments)
 
-    assert response.startswith("Wrote")
+    assert not response.is_error
     assert len(executor.changes) == 1
 
 
@@ -149,7 +149,7 @@ def test_invalid_metadata_rejects_the_entire_write(
 ) -> None:
     page = tmp_path / "wiki/papers/pca.md"
     args = {"type": "paper", "title": "PCA", "domains": ["math"], "body": "Proof."}
-    assert executor.execute("write_page", {**args, **invalid}).startswith("Error:")
+    assert executor.execute("write_page", {**args, **invalid}).is_error
     assert not page.exists()
 
     page.parent.mkdir(exist_ok=True)
@@ -159,7 +159,7 @@ def test_invalid_metadata_rejects_the_entire_write(
     for key in ("related", "prerequisites", "concepts_used"):
         if key in invalid:
             changes[key] = {"add": invalid[key]}
-    assert executor.execute("set_page_meta", changes).startswith("Error:")
+    assert executor.execute("set_page_meta", changes).is_error
     assert page.read_text(encoding="utf-8") == original
     assert not executor.changes
 
@@ -226,10 +226,10 @@ def test_relationship_edits_preserve_other_links_and_are_repeatable(
     path.write_text(serialize_page(fields, "The argument."))
     changes = {"add": ["Basis", "Rank", "[[rank]]"], "remove": ["papers/PCA.md", "absent"]}
     args = {"slug": "example", field: changes}
-    assert executor.execute("set_page_meta", args).startswith("Updated")
+    assert not executor.execute("set_page_meta", args).is_error
     updated = path.read_text()
     assert _parse_frontmatter(updated)[field] == ["[[basis|Bases]]", "[[distance]]", "[[rank]]"]
-    executor.execute("set_page_meta", args)
+    assert not executor.execute("set_page_meta", args).is_error
     assert path.read_text() == updated
     assert len(executor.changes) == 1
 
@@ -252,7 +252,7 @@ def test_invalid_relationship_edit_cannot_clear_existing_links(
     original = serialize_page({"related": ["[[rank]]"]}, "The argument.")
     path.write_text(original)
     args = {"slug": "example", "prerequisites": {"add": ["basis"]}, "related": patch}
-    assert executor.execute("set_page_meta", args).startswith("Error:")
+    assert executor.execute("set_page_meta", args).is_error
     assert path.read_text() == original
     assert not executor.changes
 

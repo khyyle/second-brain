@@ -13,8 +13,7 @@ logger = logging.getLogger(__name__)
 _SCHEMA_HEADER = (
     "# Topic Schema — the compilation agent MUST read this before writing.\n"
     "# Domains live in frontmatter metadata, NOT in folder paths.\n"
-    "# Folders are typed buckets (concepts/, problems/, projects/, papers/, insights/).\n"
-    "# prerequisites and related are optional lists of [[wikilinks]] on any page type.\n\n"
+    "# Folders are typed buckets (concepts/, problems/, projects/, papers/, insights/).\n\n"
 )
 
 _COMMON_FRONTMATTER = ("title", "type", "domains", "tags", "prerequisites", "related")

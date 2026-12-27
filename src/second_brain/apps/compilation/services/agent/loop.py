@@ -15,6 +15,7 @@ from second_brain.apps.compilation.services.agent.prompt import (
     WIKI_TOOLS,
 )
 from second_brain.apps.compilation.services.agent.tools import (
+    ToolResult,
     WikiToolExecutor,
     build_compilation_prompt,
     build_source_block,
@@ -225,21 +226,18 @@ def _execute_tools(
         if "argumentsError" in call:
             # Pi could not read these arguments, so there is nothing to run. The model
             # gets the parse error back and can ask again.
-            text, failed = call["argumentsError"], True
+            result = ToolResult(call["argumentsError"], is_error=True)
         else:
             report(describe_tool_call(call["name"], call["arguments"]))
-            text = executor.execute(call["name"], call["arguments"])
-            # A successful read can itself contain a document starting with "Error:".
-            writing = call["name"] in {"write_page", "set_page_meta", "edit_file"}
-            failed = writing and text.startswith("Error:")
-            logger.debug("Tool %s(%s) -> %s", call["name"], call["arguments"], text[:200])
+            result = executor.execute(call["name"], call["arguments"])
+            logger.debug("Tool %s(%s) -> %s", call["name"], call["arguments"], result.text[:200])
         results.append(
             {
                 "role": "toolResult",
                 "toolCallId": call["id"],
                 "toolName": call["name"],
-                "content": [{"type": "text", "text": text}],
-                "isError": failed,
+                "content": [{"type": "text", "text": result.text}],
+                "isError": result.is_error,
                 "timestamp": _now_ms(),
             }
         )

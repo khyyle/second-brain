@@ -129,6 +129,36 @@ def test_a_rejected_tool_call_is_returned_to_the_model_for_correction(
     assert result.changes == ({"action": "created", "path": "concepts/energy.md"},)
 
 
+def test_tool_status_distinguishes_documents_and_empty_results_from_failed_lookups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _make_config(tmp_path, explore_tools=True)
+    document = "Error: the residual is nonzero."
+    (config.raw_dir / "a.md").write_text(document)
+    calls = tool_use(
+        tool_call("read_file", {"path": "raw/a.md"}, "document"),
+        tool_call("read_file", {"path": "raw/missing.md"}, "missing"),
+        tool_call("search_wiki", {"query": "energy"}, "no-hits"),
+        tool_call("read_page", {"title": "Energy"}, "missing-page"),
+        tool_call("prerequisite_closure", {"title": "Energy"}, "missing-root"),
+    )
+    turns = install_fake(monkeypatch, calls, finished())
+
+    _run(config)
+
+    replies = {
+        message["toolCallId"]: message
+        for message in turns.contexts[1]["messages"]
+        if message["role"] == "toolResult"
+    }
+    assert replies["document"]["content"][0]["text"] == document
+    assert not replies["document"]["isError"]
+    assert replies["missing"]["isError"]
+    assert not replies["no-hits"]["isError"]
+    assert replies["missing-page"]["isError"]
+    assert replies["missing-root"]["isError"]
+
+
 def test_arguments_pi_could_not_read_go_back_to_the_model_without_running_the_tool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

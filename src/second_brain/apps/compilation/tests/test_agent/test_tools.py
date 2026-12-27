@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from second_brain.apps.compilation.services.agent.tools import (
     _MAX_READ_CHARS,
     _PROTECTED_SOURCE_CHARS,
@@ -27,7 +29,7 @@ def test_write_file_tool_is_removed(tmp_path: Path) -> None:
 
     out = executor.execute("write_file", {"path": "concepts/foo.md", "content": "x"})
 
-    assert out.startswith("Unknown tool")
+    assert out.is_error and "Unknown tool" in out.text
     assert not (wiki / "concepts" / "foo.md").exists()
 
 
@@ -67,7 +69,7 @@ def test_write_page_creates_valid_page_and_stamps_sources(tmp_path: Path) -> Non
         },
     )
 
-    assert "concepts/point-estimation.md" in out
+    assert "concepts/point-estimation.md" in out.text
     fm = _parse_frontmatter(
         (wiki / "concepts" / "point-estimation.md").read_text(encoding="utf-8")
     )
@@ -117,10 +119,36 @@ def test_edit_canonicalizes_body_wikilinks(tmp_path: Path) -> None:
     assert "title: Foo" in text  # frontmatter untouched
 
 
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (None, "File not found"),
+        ("x + y", "old_string not found"),
+        ("(x + x) and (x + x)", "must be unique"),
+        ("x + x + x", "must be unique"),  # Overlapping matches.
+    ],
+)
+def test_edit_reports_missing_and_ambiguous_matches_without_writing(
+    tmp_path: Path, content: str | None, reason: str
+) -> None:
+    executor, wiki, _raw = _executor(tmp_path)
+    page = wiki / "concepts/foo.md"
+    if content is not None:
+        page.write_text(content)
+
+    result = executor.execute(
+        "edit_file", {"path": "concepts/foo.md", "old_string": "x + x", "new_string": "2x"}
+    )
+
+    assert result.is_error and reason in result.text
+    assert not executor.changes
+    assert (page.read_text() if page.exists() else None) == content
+
+
 def test_write_page_rejects_unknown_type(tmp_path: Path) -> None:
     executor, _wiki, _raw = _executor(tmp_path)
     out = executor.execute("write_page", {"type": "essay", "title": "X", "body": "y"})
-    assert out.startswith("Error")
+    assert out.is_error
 
 
 def test_write_page_refuses_to_overwrite_existing(tmp_path: Path) -> None:
@@ -131,8 +159,7 @@ def test_write_page_refuses_to_overwrite_existing(tmp_path: Path) -> None:
 
     out = executor.execute("write_page", {"type": "concept", "title": "Foo", "body": "y"})
 
-    assert out.startswith("Error")
-    assert "exists" in out
+    assert out.is_error and "exists" in out.text
 
 
 def test_set_page_meta_merges_frontmatter_and_keeps_body(tmp_path: Path) -> None:
@@ -146,7 +173,7 @@ def test_set_page_meta_merges_frontmatter_and_keeps_body(tmp_path: Path) -> None
         "set_page_meta", {"slug": "foo", "domains": ["b"], "related": {"add": ["Bar Baz"]}}
     )
 
-    assert "foo" in out
+    assert "foo" in out.text
     text = page.read_text(encoding="utf-8")
     fm = _parse_frontmatter(text)
     assert fm["domains"] == ["b"]  # replaced wholesale
@@ -239,10 +266,10 @@ def test_read_file_pages_long_source(tmp_path: Path) -> None:
     (raw / "chatgpt" / "big.md").write_text("A" * (_MAX_READ_CHARS + 500), encoding="utf-8")
 
     first = executor.execute("read_file", {"path": "raw/chatgpt/big.md"})
-    assert f"offset={_MAX_READ_CHARS}" in first
+    assert f"offset={_MAX_READ_CHARS}" in first.text
 
     rest = executor.execute("read_file", {"path": "raw/chatgpt/big.md", "offset": _MAX_READ_CHARS})
-    assert "end of file" in rest
+    assert "end of file" in rest.text
 
 
 def test_grep_searches_raw_sources(tmp_path: Path) -> None:
@@ -251,7 +278,7 @@ def test_grep_searches_raw_sources(tmp_path: Path) -> None:
     (wiki / "concepts" / "p.md").write_text("unrelated", encoding="utf-8")
 
     out = executor.execute("grep_files", {"pattern": "NTKGP", "glob": "raw/chatgpt/a.md"})
-    assert "raw/chatgpt/a.md:1: hello NTKGP world" == out
+    assert out.text == "raw/chatgpt/a.md:1: hello NTKGP world"
 
 
 def test_grep_defaults_to_wiki(tmp_path: Path) -> None:
@@ -259,7 +286,7 @@ def test_grep_defaults_to_wiki(tmp_path: Path) -> None:
     (wiki / "concepts" / "p.md").write_text("foo bar", encoding="utf-8")
 
     out = executor.execute("grep_files", {"pattern": "foo"})
-    assert "concepts/p.md:1: foo bar" == out
+    assert out.text == "concepts/p.md:1: foo bar"
 
 
 def test_glob_lists_raw_sources(tmp_path: Path) -> None:
@@ -267,7 +294,7 @@ def test_glob_lists_raw_sources(tmp_path: Path) -> None:
     (raw / "chatgpt" / "a.md").write_text("x", encoding="utf-8")
 
     out = executor.execute("glob_files", {"pattern": "raw/chatgpt/*.md"})
-    assert out == "raw/chatgpt/a.md"
+    assert out.text == "raw/chatgpt/a.md"
 
 
 def test_resolve_rejects_path_traversal_outside_wiki(tmp_path: Path) -> None:
@@ -276,13 +303,13 @@ def test_resolve_rejects_path_traversal_outside_wiki(tmp_path: Path) -> None:
     secret_file.write_text("classified", encoding="utf-8")
 
     read_out = executor.execute("read_file", {"path": "../../secret.txt"})
-    assert "Path escapes wiki directory" in read_out
+    assert read_out.is_error and "Path escapes wiki directory" in read_out.text
 
     edit_out = executor.execute(
         "edit_file",
         {"path": "../../secret.txt", "old_string": "classified", "new_string": "tampered"},
     )
-    assert "Path escapes wiki directory" in edit_out
+    assert edit_out.is_error and "Path escapes wiki directory" in edit_out.text
     assert secret_file.read_text(encoding="utf-8") == "classified"
 
 
@@ -292,7 +319,7 @@ def test_resolve_rejects_path_traversal_outside_raw(tmp_path: Path) -> None:
     secret_file.write_text("classified", encoding="utf-8")
 
     read_out = executor.execute("read_file", {"path": "raw/../../secret.txt"})
-    assert "Path escapes raw directory" in read_out
+    assert read_out.is_error and "Path escapes raw directory" in read_out.text
 
 
 def _assistant(call_id: str, name: str, arguments: dict) -> dict:

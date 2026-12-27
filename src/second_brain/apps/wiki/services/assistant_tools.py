@@ -12,8 +12,8 @@ from second_brain.apps.library.services.source_files import checked_path
 from second_brain.apps.wiki.services.search_index import SearchIndex
 from second_brain.apps.wiki.services.slugs import normalize_link_target, slugify
 from second_brain.apps.wiki.services.wiki_structure import (
-    CONTENT_DIRS,
     _parse_frontmatter,
+    content_page_path,
     strip_frontmatter,
 )
 from second_brain.apps.wiki.tool_limits import (
@@ -137,6 +137,13 @@ def _topological_order(
     return ordered, cyclic
 
 
+class PageNotFoundError(LookupError):
+    """The requested starting page is missing, not just an empty search result."""
+
+    def __init__(self, title: str) -> None:
+        super().__init__(f"Page not found: {title}")
+
+
 class WikiTools:
     """Read and search wiki content, traverse its links, and capture new source notes."""
 
@@ -237,15 +244,6 @@ class WikiTools:
             )
         return "\n---\n".join(results)
 
-    def _resolve_page(self, title: str) -> Path | None:
-        """Resolve a title/slug to its page file, or None if no page matches."""
-        slug = normalize_link_target(title)
-        for content_dir in CONTENT_DIRS:
-            path = self._wiki / content_dir / f"{slug}.md"
-            if path.exists():
-                return path
-        return None
-
     def read_page(self, title: str) -> str:
         """
         Read a single wiki page in full by its title or slug.
@@ -258,13 +256,17 @@ class WikiTools:
         Returns
         -------
         str
-            The complete page file (YAML frontmatter and markdown body) or a
-            not-found message.
+            The complete page file (YAML frontmatter and markdown body).
+
+        Raises
+        ------
+        PageNotFoundError
+            If no content page matches the title.
         """
-        path = self._resolve_page(title)
-        if path is not None:
-            return path.read_text(encoding="utf-8")
-        return f"Page not found: {title}"
+        path = content_page_path(self._wiki, normalize_link_target(title))
+        if path is None:
+            raise PageNotFoundError(title)
+        return path.read_text(encoding="utf-8")
 
     def list_pages(
         self,
@@ -466,13 +468,10 @@ class WikiTools:
         str
             Each source under its path heading, truncated to its first MAX_SOURCE_LENGTH_CHARS
             characters, followed by a coverage note when more sources remain, or
-            a not-found / no-sources message. For judging relevance without the
-            full text, use ``get_sources_summary``.
+            a no-sources message. For judging relevance without the full text,
+            use ``get_sources_summary``.
         """
-        path = self._resolve_page(title)
-        if path is None:
-            return f"Page not found: {title}"
-        fm = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        fm = _parse_frontmatter(self.read_page(title))
         sources = fm.get("sources", [])
         if not sources:
             return f"No sources listed for {title}."
@@ -502,12 +501,9 @@ class WikiTools:
         -------
         str
             Each source under its path heading, showing only its frontmatter block
-            and first paragraph, or a not-found / no-sources message.
+            and first paragraph, or a no-sources message.
         """
-        path = self._resolve_page(title)
-        if path is None:
-            return f"Page not found: {title}"
-        fm = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        fm = _parse_frontmatter(self.read_page(title))
         sources = fm.get("sources", [])
         if not sources:
             return f"No sources listed for {title}."
@@ -521,6 +517,13 @@ class WikiTools:
             preview = _source_preview(resolved.read_text(encoding="utf-8"))
             results.append(f"### {src}\n{preview}")
         return "\n\n".join(results)
+
+    def _indexed_slug(self, title: str) -> str:
+        """Resolve the starting page against the same snapshot as the graph query."""
+        slug = normalize_link_target(title)
+        if not self._search.page_titles({slug}):
+            raise PageNotFoundError(title)
+        return slug
 
     def find_related(
         self, title: str, depth: int = DEFAULT_RELATED_DEPTH, limit: int = DEFAULT_RELATED_LIMIT
@@ -543,11 +546,9 @@ class WikiTools:
             One wikilink per connected page, ordered by semantic similarity to the
             starting page (most relevant first) and marking pages that don't exist
             yet as gaps, followed by a coverage note when the result is capped, or
-            a not-found / no-relations message.
+            a no-relations message.
         """
-        slug = normalize_link_target(title)
-        if not self._search.page_titles({slug}):
-            return f"Page not found: {title}"
+        slug = self._indexed_slug(title)
 
         related: set[str] = set()
         frontier = {slug}
@@ -638,11 +639,9 @@ class WikiTools:
             (gaps marked, the queried page tagged ``(target)``, each annotated
             with which earlier entries it builds on), followed by a shared-
             foundations note, and a cycle or depth-cutoff note when either
-            applies. Falls back to a not-found / no-prerequisites message.
+            applies. Falls back to a no-prerequisites message.
         """
-        slug = normalize_link_target(title)
-        if not self._search.page_titles({slug}):
-            return f"Page not found: {title}"
+        slug = self._indexed_slug(title)
 
         edges, depth_reached, truncated = self._walk_prerequisite_edges(slug, max(max_depth, 1))
         if not edges:
@@ -705,11 +704,9 @@ class WikiTools:
         -------
         str
             A wikilink list of the dependent pages, with a coverage note when
-            the result is capped, or a not-found / none message.
+            the result is capped, or a no-dependents message.
         """
-        slug = normalize_link_target(title)
-        if not self._search.page_titles({slug}):
-            return f"Page not found: {title}"
+        slug = self._indexed_slug(title)
 
         # dependents declare this page as a prerequisite, so they're the sources of its edges
         dependent_stems = self._search.neighbors(

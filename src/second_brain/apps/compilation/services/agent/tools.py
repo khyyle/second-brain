@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from second_brain.apps.inference.errors import InferenceUnavailableError
@@ -253,6 +254,12 @@ def describe_tool_call(tool_name: str, tool_input: dict) -> str:
             return "Working"
 
 
+@dataclass(frozen=True)
+class ToolResult:
+    text: str
+    is_error: bool = False
+
+
 class WikiToolExecutor:
     """Runs the agent's filesystem tools, sandboxed to the wiki and source trees.
 
@@ -291,7 +298,7 @@ class WikiToolExecutor:
         self._sources = sources or []
         self._changes: list[dict] = []
 
-    def execute(self, tool_name: str, tool_input: dict) -> str:
+    def execute(self, tool_name: str, tool_input: dict) -> ToolResult:
         """
         Dispatch a tool call from the agent.
 
@@ -304,39 +311,44 @@ class WikiToolExecutor:
 
         Returns
         -------
-        str
-            Human-readable result or error message.
+        ToolResult
+            Tool output and whether the model needs to correct the call.
+
+        Raises
+        ------
+        InferenceUnavailableError
+            A build must not continue on degraded search.
         """
         try:
             if tool_name == "read_file":
-                return self._read(tool_input["path"], tool_input.get("offset", 0))
+                text = self._read(tool_input["path"], tool_input.get("offset", 0))
             elif tool_name == "write_page":
-                return self._write_page(tool_input)
+                text = self._write_page(tool_input)
             elif tool_name == "set_page_meta":
-                return self._set_page_meta(tool_input)
+                text = self._set_page_meta(tool_input)
             elif tool_name == "edit_file":
-                return self._edit(
+                text = self._edit(
                     tool_input["path"],
                     tool_input["old_string"],
                     tool_input["new_string"],
                 )
             elif tool_name == "glob_files":
-                return self._glob(tool_input["pattern"])
+                text = self._glob(tool_input["pattern"])
             elif tool_name == "grep_files":
-                return self._grep(
+                text = self._grep(
                     tool_input["pattern"],
                     tool_input.get("glob", "**/*.md"),
                 )
             elif self._read_tools is not None and tool_name in EXPLORE_TOOL_NAMES:
                 # exploration tools share the MCP read methods, dispatched by name
-                return getattr(self._read_tools, tool_name)(**tool_input)
+                text = getattr(self._read_tools, tool_name)(**tool_input)
             else:
-                return f"Unknown tool: {tool_name}"
+                raise ValueError(f"Unknown tool: {tool_name}")
         except InferenceUnavailableError:
-            # A build must not continue on degraded search.
             raise
-        except Exception as e:
-            return f"Error: {e}"
+        except Exception as exc:
+            return ToolResult(f"Error: {exc}", is_error=True)
+        return ToolResult(text)
 
     @property
     def changes(self) -> list[dict]:
@@ -395,7 +407,7 @@ class WikiToolExecutor:
         """
         path = self._resolve(rel_path)
         if not path.exists():
-            return f"File not found: {rel_path}"
+            raise FileNotFoundError(f"File not found: {rel_path}")
         text = path.read_text(encoding="utf-8")
         total = len(text)
         offset = max(offset, 0)
@@ -454,39 +466,39 @@ class WikiToolExecutor:
         Returns
         -------
         str
-            Confirmation with the written path, or an error message.
+            Confirmation with the written path.
         """
         page_type = args.get("type", "")
         title = args.get("title")
         if page_type not in PAGE_TYPES:
-            return f"Error: type must be one of {', '.join(PAGE_TYPES)}, got '{page_type}'"
+            raise ValueError(f"type must be one of {', '.join(PAGE_TYPES)}, got '{page_type}'")
         if not isinstance(title, str) or not title.strip():
-            return "Error: a non-empty title is required"
+            raise ValueError("a non-empty title is required")
         title = title.strip()
         slug = slugify(title)
         if not slug:
-            return f"Error: title {title!r} has no slug-able characters"
+            raise ValueError(f"title {title!r} has no slug-able characters")
 
         rel_path = f"{page_type}s/{slug}.md"
         if self._resolve(rel_path).exists():
-            return (
-                f"Error: {rel_path} already exists. Edit its body with edit_file "
+            raise FileExistsError(
+                f"{rel_path} already exists. Edit its body with edit_file "
                 "rather than recreating it."
             )
         # Stems are unique across all content folders (links resolve by stem
         # alone), so a new page may not reuse another folder's name.
         taken = self._content_page_path(slug)
         if taken is not None:
-            return (
-                f"Error: the name '{slug}' is taken by {taken}. Pick a distinct "
+            raise FileExistsError(
+                f"the name '{slug}' is taken by {taken}. Pick a distinct "
                 "title — for a paper, add the author or year."
             )
 
         if not args.get("domains"):
-            return "Error: domains must be a non-empty list of non-empty strings"
+            raise ValueError("domains must be a non-empty list of non-empty strings")
         body = args.get("body")
         if not isinstance(body, str) or not body.strip():
-            return "Error: a non-empty body is required"
+            raise ValueError("a non-empty body is required")
         fields = {k: v for k, v in args.items() if k not in {"title", "type", "body"}}
         fields = _page_fields(page_type, slug, fields)
         frontmatter: dict = {"title": title, "type": page_type}
@@ -520,19 +532,19 @@ class WikiToolExecutor:
         Returns
         -------
         str
-            Confirmation or an error message.
+            Confirmation of the update or a notice that nothing changed.
         """
         slug = args.get("slug")
         if not isinstance(slug, str) or not slug.strip() or "/" in slug:
-            return "Error: a bare page slug is required"
+            raise ValueError("a bare page slug is required")
         slug = slug.strip()
         rel_path = self._content_page_path(slug)
         if rel_path is None:
-            return f"Error: no page found with slug '{slug}'"
+            raise FileNotFoundError(f"no page found with slug '{slug}'")
         managed = {"slug", "sources", "type", "title"}
         fields = {k: v for k, v in args.items() if k not in managed}
         if not fields:
-            return "Error: no frontmatter fields given to update"
+            raise ValueError("no frontmatter fields given to update")
 
         path = self._resolve(rel_path)
         with path.open(encoding="utf-8", newline="") as page:
@@ -541,7 +553,7 @@ class WikiToolExecutor:
         changes = _page_fields(page_type, slug, fields, current=_parse_frontmatter(content))
         updated = update_frontmatter(content, changes)
         if updated is None:
-            return f"Error: {rel_path} has no frontmatter block to update"
+            raise ValueError(f"{rel_path} has no frontmatter block to update")
         if not changes:
             return f"No changes to {rel_path}"
         if self._dry_run:
@@ -601,23 +613,24 @@ class WikiToolExecutor:
         Returns
         -------
         str
-            Confirmation or error message.
+            Confirmation of the edit.
         """
         path = self._resolve(rel_path)
         if not path.exists():
-            return f"File not found: {rel_path}"
+            raise FileNotFoundError(f"File not found: {rel_path}")
 
         content = path.read_text(encoding="utf-8")
-        count = content.count(old)
-        if count == 0:
-            return f"old_string not found in {rel_path}"
-        if count > 1:
-            return f"old_string appears {count} times in {rel_path} — must be unique"
+        start = content.find(old)
+        if start == -1:
+            raise ValueError(f"old_string not found in {rel_path}")
+        # str.count skips overlapping matches.
+        if start != content.rfind(old):
+            raise ValueError(f"old_string appears more than once in {rel_path} — must be unique")
 
         if path.relative_to(self._wiki_dir.resolve()).parts[0] in CONTENT_DIRS:
             frontmatter = _FRONTMATTER_RE.match(content)
-            if frontmatter and content.index(old) < frontmatter.end():
-                return "Error: edit_file cannot change frontmatter. Use set_page_meta instead."
+            if frontmatter and start < frontmatter.end():
+                raise ValueError("edit_file cannot change frontmatter. Use set_page_meta instead.")
 
         if self._dry_run:
             self._record("updated", rel_path)

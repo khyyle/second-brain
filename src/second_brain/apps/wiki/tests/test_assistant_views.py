@@ -26,6 +26,16 @@ def test_keyword_search_does_not_need_valid_preferences(
     assert "**Gradient**" in tool.json()
 
 
+def test_missing_page_still_returns_text_to_mcp(api_client: Client) -> None:
+    response = api_client.post(
+        "/v1/assistant-tools/prerequisite_closure",
+        {"args": ["nonexistent"]},
+        content_type="application/json",
+    )
+    assert response.status_code == 200
+    assert response.json() == "Page not found: nonexistent"
+
+
 def test_capture_queues_a_note_without_loading_parser_preferences(
     api_client: Client, config: PipelineConfig
 ) -> None:

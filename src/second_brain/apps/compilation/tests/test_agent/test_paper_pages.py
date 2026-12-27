@@ -42,7 +42,7 @@ def test_write_page_places_papers_with_authors_and_year(tmp_path: Path) -> None:
         },
     )
 
-    assert "papers/nice-dinh-2015.md" in out
+    assert "papers/nice-dinh-2015.md" in out.text
     fm = _parse_frontmatter((wiki / "papers" / "nice-dinh-2015.md").read_text(encoding="utf-8"))
     assert fm["type"] == "paper"
     assert fm["authors"] == ["Laurent Dinh", "David Krueger", "Yoshua Bengio"]
@@ -58,6 +58,5 @@ def test_write_page_refuses_stem_taken_by_another_folder(tmp_path: Path) -> None
 
     out = executor.execute("write_page", {"type": "paper", "title": "NICE", "body": "b"})
 
-    assert out.startswith("Error")
-    assert "concepts/nice.md" in out
+    assert out.is_error and "concepts/nice.md" in out.text
     assert not (wiki / "papers" / "nice.md").exists()
