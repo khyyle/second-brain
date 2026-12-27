@@ -92,7 +92,8 @@ def slugify(text: str) -> str:
         unchanged. Text with no usable characters returns an empty string.
     """
     text = text.lower().translate(_SEPARATOR_TRANSLATION).translate(_GREEK_TRANSLATION)
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    # Compatibility decomposition can introduce capitals (e.g. ℝ → R).
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
     cleaned = "".join(char if char.isalnum() or char in " -" else "" for char in text)
     return re.sub(r"-{2,}", "-", "-".join(cleaned.split())).strip("-")
 
@@ -127,7 +128,7 @@ def normalize_link_target(target: str) -> str:
         text = text[2:-2]
     text = text.split("|", 1)[0]
     text = text.split("#", 1)[0]
-    text = text.rsplit("/", 1)[-1]
+    text = text.rsplit("/", 1)[-1].strip()
     if text.endswith(".md"):
         text = text[:-3]
     return slugify(text)
@@ -182,7 +183,7 @@ def iter_wikilink_targets(text: str) -> list[str]:
     return targets
 
 
-def normalize_link_list(values: list[str]) -> list[str]:
+def normalize_link_list(values: list[str], *, strict: bool = False) -> list[str]:
     """
     Resolve a list of frontmatter edge values to canonical wikilinks.
 
@@ -199,22 +200,24 @@ def normalize_link_list(values: list[str]) -> list[str]:
     ----------
     values: list[str]
         The raw entries from one frontmatter edge field.
+    strict: bool
+        Reject invalid tool input instead of dropping entries as in a page merge.
 
     Returns
     -------
     list[str]
         The resolved references as ``[[stem]]`` wikilinks, deduplicated and in
-        first-seen order. Entries that resolve to nothing, and entries that are
-        not strings, are skipped.
+        first-seen order. By default, non-strings and empty targets are skipped.
     """
     canonical: list[str] = []
     seen: set[str] = set()
 
     for value in values:
-        if not isinstance(value, str):
-            continue
-        slug = normalize_link_target(value)
-
+        slug = normalize_link_target(value) if isinstance(value, str) else ""
+        if strict and (
+            not slug or not re.fullmatch(r"[^\[\]\r\n]+|\[\[[^\[\]\r\n]+\]\]", value.strip())
+        ):
+            raise ValueError("Each relationship must name one non-empty page target")
         if slug and slug not in seen:
             seen.add(slug)
             canonical.append(f"[[{slug}]]")

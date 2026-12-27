@@ -10,18 +10,45 @@ from second_brain.apps.inference.errors import InferenceUnavailableError
 from second_brain.apps.mcp.tool_definitions import get_tool_schemas
 from second_brain.apps.wiki.services.assistant_tools import WikiTools
 from second_brain.apps.wiki.services.slugs import normalize_link_list, normalize_wikilinks, slugify
+from second_brain.apps.wiki.services.topic_schema import DEFAULT_SCHEMA
 from second_brain.apps.wiki.services.wiki_structure import (
     _FRONTMATTER_RE,
     CONTENT_DIRS,
     FRONTMATTER_EDGE_FIELDS,
     _parse_frontmatter,
-    has_valid_domains,
     serialize_page,
     update_frontmatter,
 )
 
-PAGE_TYPES = ("concept", "problem", "project", "paper", "insight")
+PAGE_TYPES = tuple(DEFAULT_SCHEMA["content_types"])
 _MAX_PROMPT_GAPS = 30
+
+
+def _page_fields(page_type: str, slug: str, fields: dict) -> dict:
+    """Validate the whole metadata request before writing any of it."""
+    allowed = DEFAULT_SCHEMA["content_types"][page_type]["frontmatter"]
+    validated = {}
+    for key, value in fields.items():
+        if key not in allowed or key in {"type", "title", "sources"}:
+            raise ValueError(f"{key} is not an editable field on a {page_type} page")
+        if key in FRONTMATTER_EDGE_FIELDS:
+            if not isinstance(value, list):
+                raise ValueError(f"{key} must be a list of page names")
+            value = normalize_link_list(value, strict=True)
+            if f"[[{slugify(slug)}]]" in value:
+                raise ValueError(f"{key} cannot link a page to itself")
+        elif key == "year":
+            if type(value) is not int:
+                raise ValueError("year must be an integer")
+        elif key in {"difficulty", "status"}:
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{key} must be a non-empty string")
+        elif not isinstance(value, list) or not all(
+            isinstance(item, str) and item.strip() for item in value
+        ):
+            raise ValueError(f"{key} must be a list of non-empty strings")
+        validated[key] = value
+    return validated
 
 
 def build_compilation_prompt(
@@ -393,11 +420,12 @@ class WikiToolExecutor:
             Confirmation with the written path, or an error message.
         """
         page_type = args.get("type", "")
-        title = (args.get("title") or "").strip()
+        title = args.get("title")
         if page_type not in PAGE_TYPES:
             return f"Error: type must be one of {', '.join(PAGE_TYPES)}, got '{page_type}'"
-        if not title:
+        if not isinstance(title, str) or not title.strip():
             return "Error: a non-empty title is required"
+        title = title.strip()
         slug = slugify(title)
         if not slug:
             return f"Error: title {title!r} has no slug-able characters"
@@ -417,37 +445,19 @@ class WikiToolExecutor:
                 "title — for a paper, add the author or year."
             )
 
-        domains = args.get("domains")
-        if not domains or not has_valid_domains(domains):
+        if not args.get("domains"):
             return "Error: domains must be a non-empty list of non-empty strings"
-
+        body = args.get("body")
+        if not isinstance(body, str) or not body.strip():
+            return "Error: a non-empty body is required"
+        fields = {k: v for k, v in args.items() if k not in {"title", "type", "body"}}
+        fields = _page_fields(page_type, slug, fields)
         frontmatter: dict = {"title": title, "type": page_type}
-        for key in (
-            "domains",
-            "tags",
-            "prerequisites",
-            "related",
-            "concepts_tested",
-            "concepts_used",
-            "key_takeaways",
-            "difficulty",
-            "status",
-            "authors",
-            "year",
-        ):
-            value = args.get(key)
-            if not value:
-                continue
-            if key in FRONTMATTER_EDGE_FIELDS and isinstance(value, list):
-                value = normalize_link_list(value)
-                if not value:
-                    continue
-            frontmatter[key] = value
+        frontmatter.update((k, v) for k, v in fields.items() if v != [])
         if self._sources:
             frontmatter["sources"] = [f"raw/{source}" for source in self._sources]
 
-        body = normalize_wikilinks(args.get("body", ""))
-        return self._write(rel_path, serialize_page(frontmatter, body))
+        return self._write(rel_path, serialize_page(frontmatter, normalize_wikilinks(body)))
 
     def _content_page_path(self, slug: str) -> str | None:
         """Return the relative path of the content page with this stem, if any."""
@@ -474,23 +484,17 @@ class WikiToolExecutor:
         str
             Confirmation or an error message.
         """
-        slug = (args.get("slug") or "").strip()
-        if not slug:
-            return "Error: a slug is required"
+        slug = args.get("slug")
+        if not isinstance(slug, str) or not slug.strip() or "/" in slug:
+            return "Error: a bare page slug is required"
+        slug = slug.strip()
         rel_path = self._content_page_path(slug)
         if rel_path is None:
             return f"Error: no page found with slug '{slug}'"
-        if "domains" in args and not has_valid_domains(args["domains"]):
-            return "Error: domains must be a list of non-empty strings"
-
         managed = {"slug", "sources", "type", "title"}
-        changes: dict = {}
-        for key, value in args.items():
-            if key in managed or value is None:
-                continue
-            if key in FRONTMATTER_EDGE_FIELDS and isinstance(value, list):
-                value = normalize_link_list(value)
-            changes[key] = value
+        fields = {k: v for k, v in args.items() if k not in managed}
+        page_type = Path(rel_path).parent.name.removesuffix("s")
+        changes = _page_fields(page_type, slug, fields)
         if not changes:
             return "Error: no frontmatter fields given to update"
 

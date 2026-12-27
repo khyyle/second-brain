@@ -127,6 +127,7 @@ WIKI_TOOLS = [
                 },
             },
             "required": ["type", "title", "domains", "body"],
+            "additionalProperties": False,
         },
     },
     {
@@ -170,6 +171,7 @@ WIKI_TOOLS = [
                 "year": {"type": "integer", "description": "Source publication year."},
             },
             "required": ["slug"],
+            "additionalProperties": False,
         },
     },
     {

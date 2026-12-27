@@ -228,7 +228,10 @@ def _execute_tools(
             text, failed = call["argumentsError"], True
         else:
             report(describe_tool_call(call["name"], call["arguments"]))
-            text, failed = executor.execute(call["name"], call["arguments"]), False
+            text = executor.execute(call["name"], call["arguments"])
+            # A successful read can itself contain a document starting with "Error:".
+            writing = call["name"] in {"write_page", "set_page_meta", "edit_file"}
+            failed = writing and text.startswith("Error:")
             logger.debug("Tool %s(%s) -> %s", call["name"], call["arguments"], text[:200])
         results.append(
             {
