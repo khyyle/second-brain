@@ -71,6 +71,25 @@ def test_a_finished_reply_completes_the_conversation(
     assert [message["role"] for message in context["messages"]] == ["user"]
 
 
+def test_provider_receives_lists_for_creation_and_edits_for_updates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _make_config(tmp_path)
+    turns = install_fake(monkeypatch, finished())
+    _run(config)
+    schemas = {tool["name"]: tool["parameters"] for tool in turns.contexts[0]["tools"]}
+    create, update = schemas["write_page"], schemas["set_page_meta"]
+    for field in ("prerequisites", "related", "concepts_tested", "concepts_used"):
+        assert field not in create["required"] and field not in update["required"]
+        names = create["properties"][field]
+        assert names["type"] == "array" and names["items"]["type"] == "string"
+        edit = update["properties"][field]
+        assert edit["type"] == "object"
+        assert set(edit["properties"]) == {"add", "remove"}
+        for operation in edit["properties"].values():
+            assert operation["type"] == "array" and operation["items"]["type"] == "string"
+
+
 def test_a_rejected_tool_call_is_returned_to_the_model_for_correction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

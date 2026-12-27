@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from second_brain.apps.compilation.services.agent.prompt import WIKI_TOOLS
 from second_brain.apps.compilation.services.agent.tools import (
     WikiToolExecutor,
     build_compilation_prompt,
@@ -172,15 +171,6 @@ def test_metadata_can_still_update_a_mixed_case_filename(
     page.write_text(serialize_page({"title": "ℝ Mesh", "type": "concept"}, "Body."))
     executor.execute("set_page_meta", {"slug": "R-mesh", "tags": ["mesh"]})
     assert _parse_frontmatter(page.read_text())["tags"] == ["mesh"]
-
-
-@pytest.mark.parametrize("tool_name", ["write_page", "set_page_meta"])
-def test_relationships_are_optional_on_any_page(tool_name: str) -> None:
-    tool = next(tool for tool in WIKI_TOOLS if tool["name"] == tool_name)
-    schema = tool["input_schema"]
-    for field in ("prerequisites", "related"):
-        assert field not in schema["required"]
-        assert "any page" in schema["properties"][field]["description"]
 
 
 @pytest.mark.parametrize(
