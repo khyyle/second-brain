@@ -88,6 +88,7 @@ def test_a_rejected_tool_call_is_returned_to_the_model_for_correction(
             "invalid",
             "write_page",
         )
+        assert result["isError"]
         assert result["content"][0]["text"].startswith("Error: domains")
         assert not page.exists()
         return tool_use(tool_call("write_page", {**PAGE, "domains": ["physics"]}, "corrected"))
@@ -95,6 +96,7 @@ def test_a_rejected_tool_call_is_returned_to_the_model_for_correction(
     def done(context: dict) -> Turn:
         result = context["messages"][-1]
         assert result["toolCallId"] == "corrected"
+        assert not result["isError"]
         assert result["content"][0]["text"].startswith("Wrote")
         assert page.exists()
         return finished()

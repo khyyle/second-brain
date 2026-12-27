@@ -51,6 +51,13 @@ def test_write_page_requires_domains(executor: WikiToolExecutor) -> None:
     assert not executor.changes
 
 
+@pytest.mark.parametrize("body", [None, "  ", 5])
+def test_write_page_requires_a_body(executor: WikiToolExecutor, body: object) -> None:
+    args = {"type": "concept", "title": "Energy", "domains": ["physics"], "body": body}
+    assert executor.execute("write_page", args).startswith("Error:")
+    assert not executor.changes
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("old", ["title: Energy", "raw/notes.md", "---\n\nBody"])
 def test_edit_file_rejects_frontmatter_changes(tmp_path: Path, dry_run: bool, old: str) -> None:
@@ -120,6 +127,48 @@ def test_write_page_does_not_infer_topic_identity_from_shared_words(
 
     assert response.startswith("Wrote")
     assert len(executor.changes) == 1
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"prerequisite": ["svd"]},
+        {"concepts_used": ["svd"]},
+        {"related": "[[svd]]"},
+        {"related": ["svd", {}]},
+        {"prerequisites": ["!!!"]},
+        {"prerequisites": ["[[svd]] [[pca]]"]},
+        {"related": ["[[papers/PCA.md |this paper]]"]},
+        {"related": ["[[.md |alias]]"]},
+        {"related": ["[[𝐏𝐂𝐀]]"]},
+        {"authors": "Jane"},
+        {"year": True},
+    ],
+)
+def test_invalid_metadata_rejects_the_entire_write(
+    executor: WikiToolExecutor, tmp_path: Path, invalid: dict
+) -> None:
+    page = tmp_path / "wiki/papers/pca.md"
+    args = {"type": "paper", "title": "PCA", "domains": ["math"], "body": "Proof."}
+    assert executor.execute("write_page", {**args, **invalid}).startswith("Error:")
+    assert not page.exists()
+
+    page.parent.mkdir(exist_ok=True)
+    original = serialize_page({"type": "paper", "related": ["[[basis]]"]}, "Proof.")
+    page.write_text(original, encoding="utf-8")
+    changes = {"slug": "pca", "tags": ["new"], **invalid}
+    assert executor.execute("set_page_meta", changes).startswith("Error:")
+    assert page.read_text(encoding="utf-8") == original
+    assert not executor.changes
+
+
+def test_metadata_can_still_update_a_mixed_case_filename(
+    executor: WikiToolExecutor, tmp_path: Path
+) -> None:
+    page = tmp_path / "wiki/concepts/R-mesh.md"
+    page.write_text(serialize_page({"title": "ℝ Mesh", "type": "concept"}, "Body."))
+    executor.execute("set_page_meta", {"slug": "R-mesh", "tags": ["mesh"]})
+    assert _parse_frontmatter(page.read_text())["tags"] == ["mesh"]
 
 
 @pytest.mark.parametrize("tool_name", ["write_page", "set_page_meta"])
