@@ -145,7 +145,7 @@ When a link points to a page that doesn't exist yet, Second Brain records the mi
 - In the Overview tab, **Missing topics** ranks gaps by the number of pages that link to them. Three pages reference low-rank approximation: the project, the worked problem, and the SVD page. The links in the SVD page's frontmatter and body count only once.
 - During a build, the model sees a list of frequently referenced gaps. If a later source covers low-rank approximation and the model creates `low-rank-approximation.md`, all existing links to it resolve automatically.
 
-To highlight unresolved links in Obsidian, copy [knowledge-gaps.css](obsidian/knowledge-gaps.css) to `wiki/.obsidian/snippets/`. Under **Settings → Appearance → CSS snippets**, reload the list and enable **knowledge-gaps**. The dashed underline disappears when Obsidian finds the note. Obsidian can resolve a note anywhere in the vault, including an empty file at the root. Second Brain only counts pages in the five content folders.
+In new wikis, Obsidian marks unresolved links with a dashed underline and a distinct graph color. To turn this off, disable **knowledge-gaps** under **Settings → Appearance → CSS snippets**. Obsidian can resolve a note anywhere in the vault, including an empty file at the root. Second Brain only counts pages in the five content folders.
 
 An **orphan** is a page that no other content page links to. In the graph above, the image compression project links to two concepts, but no arrows point to the project. It appears under **Unlinked pages** in Overview. You can still find it through search or the index.
 

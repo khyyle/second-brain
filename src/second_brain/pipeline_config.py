@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from shutil import copytree
+from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -292,6 +294,15 @@ class PipelineConfig(Preferences):
         -------
         None
         """
+        # Seed a new wiki in one rename. Existing wikis own their Obsidian settings.
+        if not self.wiki_dir.exists():
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=self.data_dir) as tmp:
+                wiki = Path(tmp) / "wiki"
+                copytree(Path(__file__).parent / "apps/wiki/obsidian", wiki / ".obsidian")
+                (wiki / ".gitignore").write_text("/.obsidian/\n", encoding="utf-8")
+                wiki.rename(self.wiki_dir)
+
         for directory in (
             self.drops_dir / "chatgpt",
             self.drops_dir / "documents",
