@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import stat
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -82,7 +85,8 @@ def _parse_frontmatter(content: str) -> dict:
     if not match:
         return {}
     try:
-        return yaml.safe_load(match.group(1)) or {}
+        fields = yaml.safe_load(match.group(1))
+        return fields if isinstance(fields, dict) else {}
     except yaml.YAMLError:
         return {}
 
@@ -170,11 +174,6 @@ def update_frontmatter(content: str, changes: dict) -> str | None:
     return f"---\n{_dump_frontmatter(frontmatter)}---\n{content[match.end() :]}"
 
 
-def _count_words(content: str) -> int:
-    """Count words in the body only, excluding YAML frontmatter."""
-    return len(strip_frontmatter(content).split())
-
-
 def extract_typed_edges(content: str) -> list[tuple[str, str]]:
     """Read outgoing edges declared in page frontmatter and body wikilinks.
 
@@ -191,25 +190,24 @@ def extract_typed_edges(content: str) -> list[tuple[str, str]]:
     edges: list[tuple[str, str]]
         An array of edges outgoing from `content`, formatted as (`target`, `type`)
     """
-    frontmatter = _parse_frontmatter(content)
-    edges: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
+    return _page_edges(_parse_frontmatter(content), strip_frontmatter(content))
 
-    for edge_field, kind in FRONTMATTER_EDGE_FIELDS.items():
-        for item in frontmatter.get(edge_field) or []:
-            if not isinstance(item, str):
-                continue
-            target = normalize_link_target(item)
-            if target and (target, kind) not in seen:
-                seen.add((target, kind))
+
+def _page_edges(frontmatter: dict, body: str) -> list[tuple[str, str]]:
+    """Count a target once per kind, even when it also occurs in prose."""
+    edges = []
+    for field_name, kind in FRONTMATTER_EDGE_FIELDS.items():
+        entries = frontmatter.get(field_name)
+        if isinstance(entries, str):
+            entries = [entries]
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            if isinstance(item, str) and (target := normalize_link_target(item)):
                 edges.append((target, kind))
 
-    body = strip_frontmatter(content)
-    for target in iter_wikilink_targets(body):
-        if (target, WIKILINK_KIND) not in seen:
-            seen.add((target, WIKILINK_KIND))
-            edges.append((target, WIKILINK_KIND))
-    return edges
+    edges.extend((target, WIKILINK_KIND) for target in iter_wikilink_targets(body))
+    return list(dict.fromkeys(edges))
 
 
 def content_page_path(wiki_dir: Path, stem: str) -> Path | None:
@@ -237,6 +235,19 @@ def content_page_path(wiki_dir: Path, stem: str) -> Path | None:
     return None
 
 
+def iter_page_files(directory: Path) -> Iterator[tuple[Path, os.stat_result]]:
+    """Yield regular Markdown files and their metadata without following symlinks."""
+    if directory.is_symlink():
+        return
+    for path in directory.glob("*.md"):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue  # A note was moved between listing the folder and inspecting it.
+        if stat.S_ISREG(info.st_mode):
+            yield path, info
+
+
 def discover_all_pages(wiki_dir: Path) -> dict[str, WikiPage]:
     """
     Walk wiki content directories and parse each page.
@@ -253,21 +264,18 @@ def discover_all_pages(wiki_dir: Path) -> dict[str, WikiPage]:
     """
     pages: dict[str, WikiPage] = {}
     for content_dir in CONTENT_DIRS:
-        dir_path = wiki_dir / content_dir
-        if not dir_path.exists() or dir_path.is_symlink():
-            continue
-        for md_file in dir_path.glob("*.md"):
-            if md_file.is_symlink() or not md_file.is_file():
-                continue
+        for md_file, _ in iter_page_files(wiki_dir / content_dir):
             content = md_file.read_text(encoding="utf-8")
             stem = md_file.stem
+            frontmatter = _parse_frontmatter(content)
+            body = strip_frontmatter(content)
             pages[stem] = WikiPage(
                 path=md_file,
                 rel_path=f"{content_dir}/{md_file.name}",
                 stem=stem,
-                frontmatter=_parse_frontmatter(content),
-                outgoing_links=iter_wikilink_targets(content),
-                word_count=_count_words(content),
+                frontmatter=frontmatter,
+                outgoing_links=[target for target, _ in _page_edges(frontmatter, body)],
+                word_count=len(body.split()),
             )
     return pages
 
@@ -445,7 +453,7 @@ def generate_gaps_view(wiki_dir: Path, gaps: list[str]) -> Path:
         "",
         "# Missing Pages (Gaps)",
         "",
-        "These [[wikilinks]] reference pages that don't exist yet:",
+        "These topics are referenced but don't have pages yet:",
         "",
     ]
     for gap in gaps:

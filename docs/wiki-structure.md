@@ -98,7 +98,7 @@ A link in the body can simply mention another topic. Links in the frontmatter al
 - On a problem page, `difficulty` is a text label such as `intermediate`, while `concepts_tested` links to the concepts the exercise tests.
 - A project's `concepts_used` links to the concepts the project applies.
 
-Both `prerequisites` and `related` can point to topics that don't have a page yet. Second Brain records these as [gaps](#gaps-and-orphans).
+Links in the body and all four relationship fields can point to unwritten topics. Second Brain records these as [gaps](#gaps-and-orphans). Links in other metadata, such as `key_takeaways`, don't count toward the graph.
 
 The pages and their links form a **graph**. Each arrow points to the topic being referenced.
 

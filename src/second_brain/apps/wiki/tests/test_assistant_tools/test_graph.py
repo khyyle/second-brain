@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from second_brain.apps.wiki.services.assistant_tools import _topological_order
+from second_brain.apps.wiki.services.health import run_health_check
+from second_brain.apps.wiki.services.wiki_structure import rebuild_structure, serialize_page
 
 if TYPE_CHECKING:
     from second_brain.apps.wiki.tests.test_assistant_tools.conftest import WikiToolsHarness
@@ -204,6 +206,38 @@ def test_find_related_falls_back_to_alphabetical_without_embeddings(
     out = wiki_harness.tools.find_related("source", depth=1)
 
     assert out.index("alpha") < out.index("mid") < out.index("zeta")
+
+
+def test_gap_views_and_search_count_only_relationships_and_prose(
+    wiki_harness: WikiToolsHarness,
+) -> None:
+    wiki = wiki_harness.wiki_dir
+    page = _write_page(wiki, "example", [], content_dir="insights")
+    fields = {
+        "title": "Example",
+        "type": "insight",
+        "domains": ["math"],
+        "key_takeaways": ["See [[not-an-edge]]"],
+        "prerequisites": ["Basis", "[[SVD]]"],
+        "related": "[[pca]]",  # A hand-edited scalar is one target, not three letters.
+    }
+    page.write_text(serialize_page(fields, "See [[svd]] and [[rank]]. `[[literal]]`"))
+    _write_page(wiki, "another", ["svd"])
+    # A shortcut isn't a second content page or a resolution of the gap.
+    (wiki / "concepts/pca.md").symlink_to(page)
+    _sync(wiki_harness)
+    rebuild_structure(wiki)
+
+    expected = [("svd", 2), ("basis", 1), ("pca", 1), ("rank", 1)]
+    assert wiki_harness.index.list_gaps() == expected
+    assert run_health_check(wiki).gap_links == expected
+    view = (wiki / "_views/gaps.md").read_text()
+    assert [line for line in view.splitlines() if line.startswith("- ")] == [
+        "- [[basis]]",
+        "- [[pca]]",
+        "- [[rank]]",
+        "- [[svd]]",
+    ]
 
 
 def test_list_gaps_ranks_by_reference_count(wiki_harness: WikiToolsHarness) -> None:

@@ -13,7 +13,13 @@ from pathlib import Path
 
 from second_brain.apps.inference.catalog import EMBEDDING_MODEL
 from second_brain.apps.inference.services.worker_client import embed_text
-from second_brain.apps.wiki.services.wiki_structure import LINK_KINDS, extract_typed_edges
+from second_brain.apps.wiki.services.wiki_structure import (
+    CONTENT_DIRS,
+    LINK_KINDS,
+    _parse_frontmatter,
+    extract_typed_edges,
+    iter_page_files,
+)
 from second_brain.django_config.errors import DependencyError
 
 logger = logging.getLogger(__name__)
@@ -849,8 +855,6 @@ class SearchIndex:
         int
             Number of pages (re)indexed during this sync.
         """
-        from second_brain.apps.wiki.services.wiki_structure import CONTENT_DIRS, _parse_frontmatter
-
         with self._conn() as conn:
             rows = conn.execute("SELECT stem, content_hash, mtime FROM wiki_meta").fetchall()
         indexed_pages = {r["stem"]: (r["content_hash"], r["mtime"]) for r in rows}
@@ -859,13 +863,10 @@ class SearchIndex:
         indexed_count = 0
 
         for content_dir in CONTENT_DIRS:
-            dir_path = wiki_dir / content_dir
-            if not dir_path.exists():
-                continue
-            for md_file in dir_path.glob("*.md"):
+            for md_file, info in iter_page_files(wiki_dir / content_dir):
                 stem = md_file.stem
                 seen_stems.add(stem)
-                file_mtime = md_file.stat().st_mtime
+                file_mtime = info.st_mtime
                 previous = indexed_pages.get(stem)
 
                 if previous is not None and previous[1] == file_mtime:
