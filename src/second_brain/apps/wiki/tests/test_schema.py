@@ -8,6 +8,7 @@ import yaml
 
 from second_brain.apps.wiki.services.topic_schema import (
     DEFAULT_SCHEMA,
+    load_schema,
     register_domains,
     write_default_schema,
 )
@@ -21,6 +22,14 @@ def _domains(wiki: Path) -> dict:
 def test_default_schema_ships_no_domains() -> None:
     assert DEFAULT_SCHEMA["domains"] == {}
     assert "agent_permissions" not in DEFAULT_SCHEMA
+
+
+def test_default_schema_lists_relationships_for_every_page_type(tmp_path: Path) -> None:
+    schema = load_schema(tmp_path)
+
+    for page_type in ("concept", "problem", "project", "paper", "insight"):
+        fields = schema.content_types[page_type]["frontmatter"]
+        assert {"prerequisites", "related"} <= set(fields), page_type
 
 
 def test_register_adds_new_domains(tmp_path: Path) -> None:

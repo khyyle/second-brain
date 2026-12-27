@@ -1,5 +1,28 @@
 from second_brain.apps.compilation.services.agent.tools import PAGE_TYPES
 
+_RELATIONSHIP_FIELDS = {
+    "prerequisites": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Optional on any page. [[wikilinks]] to knowledge the page assumes.",
+    },
+    "related": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Optional on any page. [[wikilinks]] to directly connected topics.",
+    },
+    "concepts_tested": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "On a problem, [[wikilinks]] to the concepts the exercise tests.",
+    },
+    "concepts_used": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "On a project, [[wikilinks]] to the concepts the project applies.",
+    },
+}
+
 # Tool definitions in Anthropic's tool-use schema format.
 # These are passed to the API as the `tools` parameter and define
 # what filesystem operations the agent can perform during compilation.
@@ -84,26 +107,7 @@ WIKI_TOOLS = [
                     "items": {"type": "string"},
                     "description": "Narrow topic tags, as bare kebab strings.",
                 },
-                "prerequisites": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "concept: prerequisite [[wikilinks]].",
-                },
-                "related": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "concept: related [[wikilinks]].",
-                },
-                "concepts_tested": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "problem: tested-concept [[wikilinks]].",
-                },
-                "concepts_used": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "project: used-concept [[wikilinks]].",
-                },
+                **_RELATIONSHIP_FIELDS,
                 "key_takeaways": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -150,26 +154,7 @@ WIKI_TOOLS = [
                     "items": {"type": "string"},
                     "description": "Narrow topic tags (replaces the whole list).",
                 },
-                "prerequisites": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "concept: prerequisite [[wikilinks]].",
-                },
-                "related": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "concept: related [[wikilinks]].",
-                },
-                "concepts_tested": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "problem: tested-concept [[wikilinks]].",
-                },
-                "concepts_used": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "project: used-concept [[wikilinks]].",
-                },
+                **_RELATIONSHIP_FIELDS,
                 "key_takeaways": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -273,7 +258,8 @@ You operate inside a wiki directory with this structure:
   writes a valid frontmatter block, names and places the file, and records its
   sources. Do not hand-write frontmatter or choose a path.
 - set_page_meta — change an existing page's frontmatter fields (domains, tags,
-  prerequisites, related, ...) in place, leaving the body untouched.
+  prerequisites, related, ...) in place, leaving the body untouched. Read the
+  page first: each list you supply replaces the entire list.
 - edit_file — change an existing page's body prose.
 
 ## Naming
@@ -290,15 +276,30 @@ write_page assembles the frontmatter from the fields you pass. On every page:
 - domains: non-empty list of broad subject areas
 - tags: list of narrow topics
 
-Plus the fields specific to its type:
-- concept: prerequisites, related
-- problem: difficulty, concepts_tested
-- project: status, concepts_used
-- paper: authors, year, related
+Optional fields specific to the page type:
+- problem: difficulty, concepts_tested (concepts the exercise tests)
+- project: status, concepts_used (concepts the project applies)
+- paper: authors, year
 - insight: key_takeaways
 
-The relationship fields (prerequisites, related, concepts_tested,
-concepts_used) are lists of [[wikilinks]].
+## Relationships
+Use lists of [[wikilinks]] for prerequisites, related, concepts_tested and
+concepts_used. Both prerequisites and related are optional on every page type.
+Prefer precision over recall: omit uncertain relationships.
+
+- prerequisites: What must the reader already know to follow an essential
+  step, argument or task on this page? Include only knowledge the page
+  directly assumes rather than teaches. Do not add a topic solely because
+  another prerequisite depends on it.
+- related: What specific comparison, application or alternative would deepen
+  the reader's understanding? A shared subject is not enough. Do not use
+  related as a fallback for uncertain prerequisites.
+- Judge each relationship independently. A concept a problem tests or a
+  project uses is not automatically a prerequisite.
+
+For example, if a paper's proof assumes the spectral theorem without teaching
+it, include [[spectral-theorem]] in prerequisites. A passing mention alone
+justifies neither field.
 
 ## Rules
 - Every academic paper gets a papers/ page: the problem, why prior
@@ -311,11 +312,11 @@ concepts_used) are lists of [[wikilinks]].
   (Dinh 2015)" gives the identifier [[nice-dinh-2015]].
 - Cross-reference with [[wikilinks]]. Add a display label when the prose
   wants one, as in [[dot-product|dot product]].
-- A linked concept does not need to have a page yet, whether the link sits in
-  prose or in a relationship field. The dangling link records the concept as
-  referenced-but-not-written, and it resolves on its own once that page is
-  built. Only link concepts substantial enough to merit a page of their own,
-  and leave incidental phrases as plain text.
+- Links in prose or any relationship field can point to unwritten topics.
+  Check for existing coverage and reuse known page or gap names. If a topic
+  merits its own page but the sources cannot support one yet, leave the link
+  as a gap. It will resolve when that page is written. Do not create a
+  placeholder to fill a gap. Leave incidental phrases as plain text.
 - Keep each page complete in its own scope. Write out this page's own
   derivations fully. When a step rests on an outside concept, link it in the
   prose instead of re-deriving it (a statistical test cites
