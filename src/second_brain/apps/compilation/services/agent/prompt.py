@@ -1,44 +1,36 @@
 from second_brain.apps.compilation.services.agent.tools import PAGE_TYPES
 
-_RELATIONSHIP_FIELDS = {
-    "prerequisites": {
-        "type": "array",
-        "items": {"type": "string"},
-        "description": "Optional on any page. [[wikilinks]] to knowledge the page assumes.",
-    },
-    "related": {
-        "type": "array",
-        "items": {"type": "string"},
-        "description": "Optional on any page. [[wikilinks]] to directly connected topics.",
-    },
-    "concepts_tested": {
-        "type": "array",
-        "items": {"type": "string"},
-        "description": "On a problem, [[wikilinks]] to the concepts the exercise tests.",
-    },
-    "concepts_used": {
-        "type": "array",
-        "items": {"type": "string"},
-        "description": "On a project, [[wikilinks]] to the concepts the project applies.",
-    },
+_TEXT_LIST = {"type": "array", "items": {"type": "string", "minLength": 1}}
+_DOMAINS = {**_TEXT_LIST, "description": "Broad subject areas in lowercase ASCII kebab-case."}
+_PAGE_FIELDS = {
+    "tags": {**_TEXT_LIST, "description": "Narrow topics in lowercase ASCII kebab-case."},
+    "key_takeaways": {**_TEXT_LIST, "description": "Insights only: key conclusions."},
+    "difficulty": {"type": "string", "description": "Problems only: exercise difficulty."},
+    "status": {"type": "string", "description": "Projects only: current status."},
+    "authors": {**_TEXT_LIST, "description": "Papers only: authors named in the source."},
+    "year": {"type": "integer", "description": "Papers only: publication year."},
 }
-
+_RELATIONSHIPS = {
+    "prerequisites": "Knowledge the page assumes.",
+    "related": "Topics worth exploring alongside the page.",
+    "concepts_tested": "Problems only: concepts the exercise tests.",
+    "concepts_used": "Projects only: concepts the project applies.",
+}
+_RELATIONSHIP_FIELDS = {
+    name: {**_TEXT_LIST, "description": description}
+    for name, description in _RELATIONSHIPS.items()
+}
 _RELATIONSHIP_EDITS = {
     name: {
         "type": "object",
-        "description": field["description"],
-        "properties": {
-            action: {"type": "array", "items": field["items"]} for action in ("add", "remove")
-        },
+        "description": description,
+        "properties": {"add": _TEXT_LIST, "remove": _TEXT_LIST},
         "minProperties": 1,
         "additionalProperties": False,
     }
-    for name, field in _RELATIONSHIP_FIELDS.items()
+    for name, description in _RELATIONSHIPS.items()
 }
 
-# Tool definitions in Anthropic's tool-use schema format.
-# These are passed to the API as the `tools` parameter and define
-# what filesystem operations the agent can perform during compilation.
 WIKI_TOOLS = [
     {
         "name": "read_file",
@@ -95,10 +87,9 @@ WIKI_TOOLS = [
     {
         "name": "write_page",
         "description": (
-            "Create a NEW wiki page from structured fields. The system serializes a "
-            "guaranteed-valid frontmatter block, places the file by type and title, "
-            "and records its sources for you -- so do NOT write a frontmatter block "
-            "or choose a path. To change an existing page, use edit_file on its body."
+            "Create a new page. Give relationship targets as bare page names, "
+            'e.g. "prerequisites": ["spectral-theorem"]. Leave the file path, '
+            "source attribution and frontmatter formatting to the tool."
         ),
         "input_schema": {
             "type": "object",
@@ -109,31 +100,9 @@ WIKI_TOOLS = [
                     "description": "Content type; also selects the folder.",
                 },
                 "title": {"type": "string", "description": "Human-readable page title."},
-                "domains": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {"type": "string", "minLength": 1},
-                    "description": "Broad subject areas, as bare kebab strings.",
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Narrow topic tags, as bare kebab strings.",
-                },
+                "domains": {**_DOMAINS, "minItems": 1},
+                **_PAGE_FIELDS,
                 **_RELATIONSHIP_FIELDS,
-                "key_takeaways": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "insight: key takeaway lines.",
-                },
-                "difficulty": {"type": "string", "description": "problem: difficulty."},
-                "status": {"type": "string", "description": "project: status."},
-                "authors": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Source authors, when the source names them.",
-                },
-                "year": {"type": "integer", "description": "Source publication year."},
                 "body": {
                     "type": "string",
                     "description": "Markdown body only (no frontmatter block).",
@@ -146,11 +115,10 @@ WIKI_TOOLS = [
     {
         "name": "set_page_meta",
         "description": (
-            "Update an existing page's frontmatter fields in place (domains, tags, "
-            "prerequisites, related, ...), leaving the body untouched. Use this to "
-            "add or remove relationship targets; other supplied fields replace their values. "
-            "Use edit_file for the body. A page's "
-            "type, title, and sources are system-managed and cannot be set here."
+            "Update an existing page's metadata. For relationships, add or remove bare "
+            'page names, e.g. "related": {"add": ["pca"], "remove": ["svd"]}. '
+            "Only remove a link if it no longer applies. Other supplied fields replace "
+            "their entire value, so read the page before replacing a list."
         ),
         "input_schema": {
             "type": "object",
@@ -159,30 +127,9 @@ WIKI_TOOLS = [
                     "type": "string",
                     "description": "Page stem to update (filename without folder or .md).",
                 },
-                "domains": {
-                    "type": "array",
-                    "items": {"type": "string", "minLength": 1},
-                    "description": "Broad subject areas (replaces the whole list).",
-                },
-                "tags": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Narrow topic tags (replaces the whole list).",
-                },
+                "domains": _DOMAINS,
+                **_PAGE_FIELDS,
                 **_RELATIONSHIP_EDITS,
-                "key_takeaways": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "insight: key takeaway lines.",
-                },
-                "difficulty": {"type": "string", "description": "problem: difficulty."},
-                "status": {"type": "string", "description": "project: status."},
-                "authors": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Source authors, when the source names them.",
-                },
-                "year": {"type": "integer", "description": "Source publication year."},
             },
             "required": ["slug"],
             "additionalProperties": False,
@@ -261,61 +208,27 @@ You operate inside a wiki directory with this structure:
    Use read_file/grep_files on their raw/ paths only to re-locate a specific
    passage or to read the companion .json sidecar; you do not need to read the
    sources again to see their content.
-3. Search existing wiki pages for related content
-4. For each piece of knowledge, decide:
-   a. Content type (concept / problem / project / paper / insight)
-   b. Does a related page exist? → update it
-   c. Is this new? → create a new page in the right folder
-   d. Is a page bloated by separable ideas? → split it into linked pages
-5. Write or update each page per the Fields and Rules below
-
-## Writing pages
-- write_page — create a NEW page. You supply the content fields below; the system
-  writes a valid frontmatter block, names and places the file, and records its
-  sources. Do not hand-write frontmatter or choose a path.
-- set_page_meta — change an existing page's frontmatter fields (domains, tags,
-  prerequisites, related, ...) in place. Add or remove individual relationship
-  targets. Other fields, including tags and domains, are replaced in full.
-- edit_file — change an existing page's body prose.
-
-## Naming
-Identifiers (wikilink targets, domains, tags) are lowercase ASCII kebab-case.
-A page is identified by its title in that form: the page titled "L'Hôpital's
-Rule" is linked as [[lhopitals-rule]]. Titles themselves stay human-readable.
-Write identifiers in kebab-case; the system canonicalizes case, punctuation,
-accents, and stray dashes, so an imperfect one still resolves.
-
-## Fields you choose
-write_page assembles the frontmatter from the fields you pass. On every page:
-- title: human-readable string
-- type: concept | problem | project | paper | insight
-- domains: non-empty list of broad subject areas
-- tags: list of narrow topics
-
-Optional fields specific to the page type:
-- problem: difficulty, concepts_tested (concepts the exercise tests)
-- project: status, concepts_used (concepts the project applies)
-- paper: authors, year
-- insight: key_takeaways
+3. Search for existing coverage. Read a page before updating it. Incorporate
+   new evidence into the page for that topic. Create a separate page only
+   for a distinct topic the sources cover in enough depth.
 
 ## Relationships
-Use lists of [[wikilinks]] for prerequisites, related, concepts_tested and
-concepts_used. Both prerequisites and related are optional on every page type.
-Prefer precision over recall: omit uncertain relationships.
-
 - prerequisites: What must the reader already know to follow an essential
-  step, argument or task on this page? Include only knowledge the page
-  directly assumes rather than teaches. Do not add a topic solely because
-  another prerequisite depends on it.
-- related: What specific comparison, application or alternative would deepen
-  the reader's understanding? A shared subject is not enough. Do not use
-  related as a fallback for uncertain prerequisites.
+  argument, derivation or task? Include only knowledge the page directly
+  assumes rather than teaches. Omit purely indirect dependencies.
+- related: What specific comparison, contrast, application or alternative
+  would deepen understanding? A shared subject alone isn't enough.
 - Judge each relationship independently. A concept a problem tests or a
-  project uses is not automatically a prerequisite.
+  project uses isn't necessarily a prerequisite. Prefer precision over recall:
+  omit uncertain links rather than putting them in related.
 
-For example, if a paper's proof assumes the spectral theorem without teaching
-it, include [[spectral-theorem]] in prerequisites. A passing mention alone
-justifies neither field.
+For example, a proof that relies on the spectral theorem without explaining
+it warrants a prerequisite. A passing mention warrants neither field.
+
+Reuse existing page and gap names. Link an unwritten topic in prose or a
+relationship field only if it merits a page of its own. If the sources don't
+support writing that page yet, leave the link unresolved. Never create a
+placeholder or fill in missing material from general knowledge.
 
 ## Rules
 - Every academic paper gets a papers/ page: the problem, why prior
@@ -326,13 +239,9 @@ justifies neither field.
   paper is never skipped as already covered. If the title collides with an
   existing page name, disambiguate with author or year — the title "NICE
   (Dinh 2015)" gives the identifier [[nice-dinh-2015]].
-- Cross-reference with [[wikilinks]]. Add a display label when the prose
-  wants one, as in [[dot-product|dot product]].
-- Links in prose or any relationship field can point to unwritten topics.
-  Check for existing coverage and reuse known page or gap names. If a topic
-  merits its own page but the sources cannot support one yet, leave the link
-  as a gap. It will resolve when that page is written. Do not create a
-  placeholder to fill a gap. Leave incidental phrases as plain text.
+- In prose, link to the page's lowercase ASCII kebab-case name. Use a display
+  label for natural phrasing, as in [[dot-product|dot product]]. Leave
+  incidental mentions as plain text.
 - Keep each page complete in its own scope. Write out this page's own
   derivations fully. When a step rests on an outside concept, link it in the
   prose instead of re-deriving it (a statistical test cites
