@@ -51,6 +51,22 @@ def test_offline_edits_deletions_and_missing_db(config: PipelineConfig) -> None:
     assert not BuildRun.objects.exists()
 
 
+def test_replacing_a_page_with_a_symlink_reopens_its_gap(config: PipelineConfig) -> None:
+    watcher = WikiIndexWatcher()
+    path = page(config, "A definition", "basis")
+    page(config, "See [[basis]].")
+    watcher.scan(config)
+    watcher.scan(config)
+    index = SearchIndex(config.search_db_path)
+    assert index.list_gaps() == []
+
+    moved = path.rename(config.wiki_dir / "basis.md")
+    path.symlink_to(moved)
+    watcher.scan(config)
+    watcher.scan(config)
+    assert index.list_gaps() == [("basis", 1)]
+
+
 def test_wiki_writer_cannot_publish_half_a_page_to_search(config: PipelineConfig) -> None:
     watcher = WikiIndexWatcher()
     watcher.scan(config)

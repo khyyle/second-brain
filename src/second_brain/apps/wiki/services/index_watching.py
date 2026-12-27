@@ -9,7 +9,7 @@ from time import monotonic
 
 from second_brain.apps.inference.services.worker_status import read_worker_status
 from second_brain.apps.wiki.services.search_index import SearchIndex
-from second_brain.apps.wiki.services.wiki_structure import CONTENT_DIRS
+from second_brain.apps.wiki.services.wiki_structure import CONTENT_DIRS, iter_page_files
 from second_brain.django_config.errors import ConflictError
 from second_brain.django_config.paths import VaultPaths, get_vault_paths
 from second_brain.django_config.vault_storage import vault_lock
@@ -22,15 +22,11 @@ WikiFingerprint = tuple[tuple[Path, int, int], ...]
 
 
 def _wiki_fingerprint(wiki: Path) -> WikiFingerprint:
-    files = []
-    for directory in CONTENT_DIRS:
-        for path in sorted((wiki / directory).glob("*.md")):
-            try:
-                stat = path.stat()
-            except FileNotFoundError:
-                continue
-            files.append((path, stat.st_mtime_ns, stat.st_size))
-    return tuple(files)
+    return tuple(
+        (path, info.st_mtime_ns, info.st_size)
+        for directory in CONTENT_DIRS
+        for path, info in sorted(iter_page_files(wiki / directory))
+    )
 
 
 @dataclass
