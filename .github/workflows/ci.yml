@@ -3,8 +3,18 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore: &docs
+      - docs/**
+      - README.md
+      - CONTRIBUTING.md
   push:
     branches: [main]
+    paths-ignore: *docs
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A retry of an older commit must not cancel a newer run.
+  cancel-in-progress: ${{ github.run_attempt == '1' }}
 
 permissions:
   contents: read
