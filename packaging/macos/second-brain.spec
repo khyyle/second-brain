@@ -29,6 +29,7 @@ for cmd, _, data in MachO(str(swift)).headers[0].commands:
 
 # Django, Docling and MLX resolve modules by name at runtime.
 datas, binaries, hidden = collect_all("docling")
+datas += collect_data_files("second_brain.apps.wiki", subdir="obsidian")
 hidden += collect_submodules("second_brain", filter=lambda name: "tests" not in name.split("."))
 hidden += collect_submodules("mlx_vlm.models")
 hidden += ["mlx._reprlib_fix"]

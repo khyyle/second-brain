@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from second_brain.apps.wiki.services.git_history import (
 )
 from second_brain.apps.wiki.services.page_maintenance import merge_pages, repair_links
 from second_brain.apps.wiki.services.wiki_structure import _parse_frontmatter, strip_frontmatter
+from second_brain.pipeline_config import PipelineConfig
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -68,6 +70,24 @@ def test_commit_all_checkpoints_and_skips_clean_tree(tmp_path: Path) -> None:
     # a second call on the now-clean tree is a quiet no-op
     assert commit_all(wiki, "auto: test checkpoint") is False
     assert count_commits(wiki) == 1
+
+
+def test_new_wiki_seeds_obsidian_once_outside_git_history(tmp_path: Path) -> None:
+    config = PipelineConfig(data_dir=tmp_path)
+    config.ensure_directories()
+    obsidian = config.wiki_dir / ".obsidian"
+    appearance = obsidian / "appearance.json"
+    snippet = obsidian / "snippets/knowledge-gaps.css"
+    assert "knowledge-gaps" in json.loads(appearance.read_text())["enabledCssSnippets"]
+    assert snippet.stat().st_size > 0
+
+    commit_all(config.wiki_dir, "initial")
+    appearance.write_text("{}")
+    snippet.unlink()
+    config.ensure_directories()
+    assert json.loads(appearance.read_text()) == {}
+    assert not snippet.exists()
+    assert not commit_all(config.wiki_dir, "editor preferences")
 
 
 def test_packaged_checkpoints_use_only_the_adjacent_git(
