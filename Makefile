@@ -3,11 +3,23 @@
 dev: ## Build the GUI and launch it with the local HTTP backend
 	uv run python scripts/dev.py
 
+release-candidate: ## Build and verify the app and DMG in order, without publishing
+	$(MAKE) package
+	$(MAKE) package-test
+	$(MAKE) dmg
+	$(MAKE) dmg-test
+
 package: ## Build a standalone Apple Silicon app under dist/ without installing it
 	./packaging/macos/build.sh
 
 package-test: ## Move and exercise the app from make package with an empty model cache
 	build/macos/venv/bin/python -I packaging/macos/check.py
+
+dmg: ## Wrap the packaged app in a compressed disk image under dist/
+	build/macos/venv/bin/python -I packaging/macos/dmg.py create
+
+dmg-test: ## Mount the disk image and verify a disposable copy of the app
+	build/macos/venv/bin/python -I packaging/macos/dmg.py verify
 
 setup-pi: ## Set up the checkout environment and Node dependencies for LLM providers
 	UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --python 3.11
@@ -52,4 +64,4 @@ help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: dev package package-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
+.PHONY: dev release-candidate package package-test dmg dmg-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help

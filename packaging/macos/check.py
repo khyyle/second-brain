@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import json
 import os
-import plistlib
 import signal
 import socket
 import subprocess
@@ -21,11 +20,12 @@ from macholib.util import iter_platform_files
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from second_brain.macos_release import check_app_metadata
+
 
 def check_bundle(app: Path) -> None:
     """Reject escaping links, build-machine dependencies and incompatible native code."""
-    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-    assert info["CFBundleIdentifier"] == "com.secondbrain.menubar"
+    info = check_app_metadata(Path.cwd(), app)
     assert info["CFBundleExecutable"] == "SecondBrainBar" and info["LSUIElement"]
     assert os.access(app / "Contents/MacOS/SecondBrainBar", os.X_OK)
     major, minor = map(int, info["LSMinimumSystemVersion"].split("."))

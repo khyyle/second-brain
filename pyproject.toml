@@ -57,6 +57,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/second_brain"]
 
+[tool.second-brain.release]
+build = 1
+
 [tool.ruff]
 line-length = 99
 target-version = "py312"
