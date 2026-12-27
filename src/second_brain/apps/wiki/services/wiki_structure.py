@@ -18,7 +18,7 @@ from second_brain.apps.wiki.services.slugs import iter_wikilink_targets, normali
 logger = logging.getLogger(__name__)
 
 # DOTALL so .*? spans multi-line YAML blocks between --- fences
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+_FRONTMATTER_RE = re.compile(r"^---[ \t]*\r?\n(.*?)\n---[ \t]*\r?\n", re.DOTALL)
 FRONTMATTER_EDGE_FIELDS = {
     "prerequisites": "prerequisite",
     "related": "related",
@@ -171,7 +171,10 @@ def update_frontmatter(content: str, changes: dict) -> str | None:
     except yaml.YAMLError:
         return None
     frontmatter.update(changes)
-    return f"---\n{_dump_frontmatter(frontmatter)}---\n{content[match.end() :]}"
+    header = f"---\n{_dump_frontmatter(frontmatter)}---\n"
+    if match.group().endswith("\r\n"):
+        header = header.replace("\n", "\r\n")
+    return header + content[match.end() :]
 
 
 def extract_typed_edges(content: str) -> list[tuple[str, str]]:

@@ -24,7 +24,42 @@ PAGE_TYPES = tuple(DEFAULT_SCHEMA["content_types"])
 _MAX_PROMPT_GAPS = 30
 
 
-def _page_fields(page_type: str, slug: str, fields: dict) -> dict:
+def _links(field: str, names: object, *, source: str | None = None) -> list[str]:
+    if not isinstance(names, list):
+        raise ValueError(f"{field} must be a list of page names")
+    links = normalize_link_list(names, strict=True)
+    if source is not None and f"[[{slugify(source)}]]" in links:
+        raise ValueError(f"{field} cannot link a page to itself")
+    return links
+
+
+def _edit_links(key: str, value: object, slug: str, existing: object) -> list[str]:
+    """Apply explicit additions and removals without replacing unrelated links."""
+    if not isinstance(value, dict) or value.keys() - {"add", "remove"}:
+        raise ValueError(f"{key} requires an object with add and/or remove lists")
+    additions = _links(f"{key}.add", value.get("add", []), source=slug)
+    removals = set(_links(f"{key}.remove", value.get("remove", [])))
+    if not additions and not removals:
+        raise ValueError(f"{key} needs at least one target to add or remove")
+    if removals.intersection(additions):
+        raise ValueError(f"{key} cannot add and remove the same target")
+
+    if isinstance(existing, str):
+        existing = [existing]
+    if not isinstance(existing, list):
+        raise ValueError(f"Cannot edit malformed {key} on {slug}")
+    # Compare canonical targets but retain the first spelling and any display label.
+    links = {}
+    for entry in existing:
+        [target] = normalize_link_list([entry], strict=True)
+        if target not in removals:
+            links.setdefault(target, entry)
+    for target in additions:
+        links.setdefault(target, target)
+    return list(links.values())
+
+
+def _page_fields(page_type: str, slug: str, fields: dict, *, current: dict | None = None) -> dict:
     """Validate the whole metadata request before writing any of it."""
     allowed = DEFAULT_SCHEMA["content_types"][page_type]["frontmatter"]
     validated = {}
@@ -32,11 +67,13 @@ def _page_fields(page_type: str, slug: str, fields: dict) -> dict:
         if key not in allowed or key in {"type", "title", "sources"}:
             raise ValueError(f"{key} is not an editable field on a {page_type} page")
         if key in FRONTMATTER_EDGE_FIELDS:
-            if not isinstance(value, list):
-                raise ValueError(f"{key} must be a list of page names")
-            value = normalize_link_list(value, strict=True)
-            if f"[[{slugify(slug)}]]" in value:
-                raise ValueError(f"{key} cannot link a page to itself")
+            if current is None:
+                value = _links(key, value, source=slug)
+            else:
+                existing = current.get(key, [])
+                value = _edit_links(key, value, slug, existing)
+                if value == existing:
+                    continue
         elif key == "year":
             if type(value) is not int:
                 raise ValueError("year must be an integer")
@@ -472,7 +509,8 @@ class WikiToolExecutor:
         Update an existing page's frontmatter fields, leaving the body untouched.
 
         Provenance, type, and title are system-managed, so they are ignored if
-        passed; the remaining fields are merged into the page's frontmatter.
+        passed. Relationship edits add or remove targets; other supplied fields
+        replace their current values.
 
         Parameters
         ----------
@@ -493,15 +531,19 @@ class WikiToolExecutor:
             return f"Error: no page found with slug '{slug}'"
         managed = {"slug", "sources", "type", "title"}
         fields = {k: v for k, v in args.items() if k not in managed}
-        page_type = Path(rel_path).parent.name.removesuffix("s")
-        changes = _page_fields(page_type, slug, fields)
-        if not changes:
+        if not fields:
             return "Error: no frontmatter fields given to update"
 
         path = self._resolve(rel_path)
-        updated = update_frontmatter(path.read_text(encoding="utf-8"), changes)
+        with path.open(encoding="utf-8", newline="") as page:
+            content = page.read()
+        page_type = Path(rel_path).parent.name.removesuffix("s")
+        changes = _page_fields(page_type, slug, fields, current=_parse_frontmatter(content))
+        updated = update_frontmatter(content, changes)
         if updated is None:
             return f"Error: {rel_path} has no frontmatter block to update"
+        if not changes:
+            return f"No changes to {rel_path}"
         if self._dry_run:
             self._record("updated", rel_path)
             return f"[dry-run] Would update frontmatter of {rel_path}"
@@ -528,7 +570,8 @@ class WikiToolExecutor:
             path = self._resolve(rel_path)
             if not path.exists():
                 continue
-            content = path.read_text(encoding="utf-8")
+            with path.open(encoding="utf-8", newline="") as page:
+                content = page.read()
             existing = _parse_frontmatter(content).get("sources") or []
             if isinstance(existing, str):
                 existing = [existing]

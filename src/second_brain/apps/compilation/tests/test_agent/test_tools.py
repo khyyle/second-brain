@@ -143,7 +143,7 @@ def test_set_page_meta_merges_frontmatter_and_keeps_body(tmp_path: Path) -> None
     )
 
     out = executor.execute(
-        "set_page_meta", {"slug": "foo", "domains": ["b"], "related": ["[[Bar Baz]]"]}
+        "set_page_meta", {"slug": "foo", "domains": ["b"], "related": {"add": ["Bar Baz"]}}
     )
 
     assert "foo" in out
@@ -152,7 +152,26 @@ def test_set_page_meta_merges_frontmatter_and_keeps_body(tmp_path: Path) -> None
     assert fm["domains"] == ["b"]  # replaced wholesale
     assert fm["related"] == ["[[bar-baz]]"]  # added, canonicalized to a wrapped wikilink
     assert fm["title"] == "Foo"  # untouched
-    assert "# Foo\n\nBody." in text  # body untouched
+    assert text.endswith("---\n\n# Foo\n\nBody.\n")
+
+
+def test_metadata_edits_and_provenance_keep_body_bytes(tmp_path: Path) -> None:
+    _, wiki, raw = _executor(tmp_path)
+    page = wiki / "concepts/foo.md"
+    body = b"\r\n# Heading\r\n\r\nBody.\r\n"
+    page.write_bytes(b"---\r\ntitle: Foo\r\ntags:\r\n- math\r\n---\r\n" + body)
+    for source, fields in [
+        ("first.md", {"tags": ["math"]}),
+        ("next.md", {"related": {"add": ["pca"]}}),
+    ]:
+        executor = WikiToolExecutor(wiki, raw, sources=[source])
+        executor.execute("set_page_meta", {"slug": "foo", **fields})
+        executor.finalize_provenance()
+
+    assert page.read_bytes().endswith(b"---\r\n" + body)
+    fields = _parse_frontmatter(page.read_text())
+    assert fields["sources"] == ["raw/first.md", "raw/next.md"]
+    assert fields["related"] == ["[[pca]]"]
 
 
 def test_set_page_meta_ignores_system_managed_fields(tmp_path: Path) -> None:

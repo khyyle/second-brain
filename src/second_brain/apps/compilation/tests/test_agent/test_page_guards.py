@@ -157,6 +157,9 @@ def test_invalid_metadata_rejects_the_entire_write(
     original = serialize_page({"type": "paper", "related": ["[[basis]]"]}, "Proof.")
     page.write_text(original, encoding="utf-8")
     changes = {"slug": "pca", "tags": ["new"], **invalid}
+    for key in ("related", "prerequisites", "concepts_used"):
+        if key in invalid:
+            changes[key] = {"add": invalid[key]}
     assert executor.execute("set_page_meta", changes).startswith("Error:")
     assert page.read_text(encoding="utf-8") == original
     assert not executor.changes
@@ -198,7 +201,7 @@ def test_relationships_keep_distinct_meanings_and_unwritten_targets(
             field: ["[[svd]]"],
         },
     )
-    executor.execute("set_page_meta", {"slug": "rank-two", "related": ["[[PCA]]"]})
+    executor.execute("set_page_meta", {"slug": "rank-two", "related": {"add": ["PCA"]}})
 
     pages = discover_all_pages(tmp_path / "wiki")
     content = pages["rank-two"].path.read_text(encoding="utf-8")
@@ -213,6 +216,55 @@ def test_relationships_keep_distinct_meanings_and_unwritten_targets(
         ("pca", 1),
         ("svd", 1),
     ]
+
+
+@pytest.mark.parametrize(
+    ("page_type", "field"),
+    [
+        ("concept", "prerequisites"),
+        ("paper", "related"),
+        ("problem", "concepts_tested"),
+        ("project", "concepts_used"),
+    ],
+)
+def test_relationship_edits_preserve_other_links_and_are_repeatable(
+    executor: WikiToolExecutor, tmp_path: Path, page_type: str, field: str
+) -> None:
+    path = tmp_path / f"wiki/{page_type}s/example.md"
+    path.parent.mkdir(exist_ok=True)
+    fields = {"type": page_type, field: ["[[basis|Bases]]", "[[pca]]", "[[distance]]"]}
+    path.write_text(serialize_page(fields, "The argument."))
+    changes = {"add": ["Basis", "Rank", "[[rank]]"], "remove": ["papers/PCA.md", "absent"]}
+    args = {"slug": "example", field: changes}
+    assert executor.execute("set_page_meta", args).startswith("Updated")
+    updated = path.read_text()
+    assert _parse_frontmatter(updated)[field] == ["[[basis|Bases]]", "[[distance]]", "[[rank]]"]
+    executor.execute("set_page_meta", args)
+    assert path.read_text() == updated
+    assert len(executor.changes) == 1
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        [],
+        ["svd"],
+        {},
+        {"set": ["svd"]},
+        {"remove": "svd"},
+        {"add": ["SVD"], "remove": ["[[svd]]"]},
+    ],
+)
+def test_invalid_relationship_edit_cannot_clear_existing_links(
+    executor: WikiToolExecutor, tmp_path: Path, patch: object
+) -> None:
+    path = tmp_path / "wiki/concepts/example.md"
+    original = serialize_page({"related": ["[[rank]]"]}, "The argument.")
+    path.write_text(original)
+    args = {"slug": "example", "prerequisites": {"add": ["basis"]}, "related": patch}
+    assert executor.execute("set_page_meta", args).startswith("Error:")
+    assert path.read_text() == original
+    assert not executor.changes
 
 
 def test_prompt_prioritizes_existing_gap_names_and_limits_the_list(tmp_path: Path) -> None:
