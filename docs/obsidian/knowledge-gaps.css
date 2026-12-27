@@ -1,0 +1,13 @@
+/* Mix in the theme's text color so the warning color stays legible on light pages. */
+body {
+  --link-unresolved-color: color-mix(in srgb, var(--text-warning) 65%, var(--text-normal));
+  --link-unresolved-opacity: 1;
+  --link-unresolved-decoration-style: dashed;
+  --link-unresolved-decoration-color: currentColor;
+  --graph-node-unresolved: var(--link-unresolved-color);
+}
+
+/* Obsidian's half-opacity nodes are hard to see against a light canvas. */
+.theme-light .graph-view.color-fill-unresolved {
+  opacity: 0.75;
+}
