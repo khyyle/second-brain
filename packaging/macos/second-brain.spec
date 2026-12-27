@@ -12,8 +12,12 @@ from PyInstaller.utils.hooks import (
     collect_all, collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata,
 )
 
+from second_brain.macos_release import bundle_versions
+
 root = Path(SPECPATH).parents[1]
 resources = root / "gui/SecondBrainBar/Resources"
+info = plistlib.loads((resources / "Info.plist").read_bytes())
+info.update(bundle_versions(root))
 work = root / "build/macos"
 venv = Path(sys.prefix)
 pi = "second_brain/cloud_llm/pi"
@@ -56,7 +60,6 @@ backend = EXE(
     PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True,
     name="second-brain", console=True, target_arch="arm64", upx=False,
 )
-info = plistlib.loads((resources / "Info.plist").read_bytes())
 # Override the console bootloader's default; this is an LSUIElement app.
 info.update(LSBackgroundOnly=False, LSMinimumSystemVersion=os.environ["MACOSX_DEPLOYMENT_TARGET"])
 executables = [

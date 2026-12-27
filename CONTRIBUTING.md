@@ -53,13 +53,45 @@ Run these from the repo root:
 | `make pi-test` | Test the Pi provider adapter after `make setup-pi` |
 | `make gui-test` | Run Swift tests |
 | `make gui-smoke` | Test the Swift client against the real backend in a temporary vault |
+| `make release-candidate` | Build and verify the app and DMG without publishing |
 | `make package` | Build `dist/Second Brain.app` without installing it |
 | `make package-test` | Test a relocated copy of the built app offline |
+| `make dmg` | Create a compressed disk image from the existing app |
+| `make dmg-test` | Mount the image read-only and verify a disposable copy after ejecting |
 | `make backend-check` | Validate the Django configuration |
 
 `mypy` is kept out of `make check` on purpose: the strict settings in `pyproject.toml` are not yet satisfied repo-wide, so it runs as a separate opt-in target until the type annotations are clean.
 
 Backend features are located in `src/second_brain/apps/`, with tests beside each feature. Shared Python fixtures are in `conftest.py`. After changing a Django model, run `uv run python manage.py makemigrations --check --dry-run` to check for missing migrations.
+
+## Build a local Mac disk image
+
+```bash
+make release-candidate
+```
+
+CI runs this same command. It runs `make package`, `make package-test`, `make dmg` and
+`make dmg-test` in order and stops at the first failure. Use the full sequence after changing
+code: `make dmg` checks release metadata but cannot detect unrelated source changes.
+
+The build writes `dist/Second-Brain-<version>-arm64.dmg` with `Second Brain.app` and a shortcut
+to `/Applications`. Rebuilding the same version replaces the local image. The test checks
+its checksum and layout, copies the app into a temporary directory, ejects the image and
+compares the files, links and code signature with the build. Nothing goes into `/Applications`.
+This is an ad hoc-signed app for local testing, not a notarized public download.
+
+## Choose a release version
+
+Maintainers decide when to release. Commits, merges and tag pushes do not publish builds.
+Both release values live in `pyproject.toml`:
+
+- Set `project.version` with `uv version --no-sync X.Y.Z` and review `uv.lock` alongside it.
+  The Python distribution, both Mac apps (`CFBundleShortVersionString`) and the DMG use
+  the same three-part numeric version.
+- Set `tool.second-brain.release.build` (`CFBundleVersion`) to a positive integer higher
+  than any build shared with testers or users, even when the product version stays the same.
+  Check release history manually. Local builds and CI validate the format and packaged values
+  without incrementing either number, creating a tag or uploading files.
 
 ## Conventional Commits
 

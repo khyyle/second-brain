@@ -16,6 +16,7 @@ import httpx
 
 from second_brain.backend_client import BackendClient
 from second_brain.django_config.environment import load_environment
+from second_brain.macos_release import bundle_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,6 +58,7 @@ def main() -> None:
     info.update(
         CFBundleIdentifier=f"com.secondbrain.development.{identity}",
         CFBundleName="Second Brain Dev",
+        **bundle_versions(ROOT),
     )
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     for name in ("MenuBarIcon.png",):
