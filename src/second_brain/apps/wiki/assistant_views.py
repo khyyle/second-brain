@@ -8,7 +8,7 @@ from ninja import Router
 from pydantic import Field, ValidationError, validate_call
 
 from second_brain.apps.inference.errors import InferenceUnavailableError
-from second_brain.apps.wiki.services.assistant_tools import WikiTools
+from second_brain.apps.wiki.services.assistant_tools import PageNotFoundError, WikiTools
 from second_brain.apps.wiki.services.search_index import SearchIndex
 from second_brain.django_config.errors import DependencyError, ServiceError
 from second_brain.django_config.paths import get_vault_paths
@@ -74,6 +74,9 @@ def invoke_tool(request: HttpRequest, name: ToolName, payload: ToolRequest) -> s
             if key == "offset" and (not isinstance(value, int) or value < 0):
                 raise ServiceError("Offset must be nonnegative.")
         return validate_call(method)(*payload.args, **payload.kwargs)
+    except PageNotFoundError as exc:
+        # MCP promises a text response for missing pages.
+        return str(exc)
     except (ValidationError, TypeError) as exc:
         raise ServiceError("Invalid arguments for this assistant tool.") from exc
     except InferenceUnavailableError as exc:

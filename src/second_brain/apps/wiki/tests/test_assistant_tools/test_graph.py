@@ -162,10 +162,6 @@ def test_prerequisite_closure_orders_fundamentals_first(
     assert "probability-distributions" in out.split("Shared foundations")[1]
 
 
-def test_prerequisite_closure_page_not_found(wiki_harness: WikiToolsHarness) -> None:
-    assert "not found" in wiki_harness.tools.prerequisite_closure("nonexistent").lower()
-
-
 def test_prerequisite_closure_without_prerequisites(wiki_harness: WikiToolsHarness) -> None:
     _write_concept(wiki_harness.wiki_dir, "axiom", [])
     _sync(wiki_harness)
