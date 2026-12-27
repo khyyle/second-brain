@@ -23,6 +23,19 @@ _RELATIONSHIP_FIELDS = {
     },
 }
 
+_RELATIONSHIP_EDITS = {
+    name: {
+        "type": "object",
+        "description": field["description"],
+        "properties": {
+            action: {"type": "array", "items": field["items"]} for action in ("add", "remove")
+        },
+        "minProperties": 1,
+        "additionalProperties": False,
+    }
+    for name, field in _RELATIONSHIP_FIELDS.items()
+}
+
 # Tool definitions in Anthropic's tool-use schema format.
 # These are passed to the API as the `tools` parameter and define
 # what filesystem operations the agent can perform during compilation.
@@ -135,7 +148,8 @@ WIKI_TOOLS = [
         "description": (
             "Update an existing page's frontmatter fields in place (domains, tags, "
             "prerequisites, related, ...), leaving the body untouched. Use this to "
-            "adjust a page's metadata or links; use edit_file for its body. A page's "
+            "add or remove relationship targets; other supplied fields replace their values. "
+            "Use edit_file for the body. A page's "
             "type, title, and sources are system-managed and cannot be set here."
         ),
         "input_schema": {
@@ -155,7 +169,7 @@ WIKI_TOOLS = [
                     "items": {"type": "string"},
                     "description": "Narrow topic tags (replaces the whole list).",
                 },
-                **_RELATIONSHIP_FIELDS,
+                **_RELATIONSHIP_EDITS,
                 "key_takeaways": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -260,8 +274,8 @@ You operate inside a wiki directory with this structure:
   writes a valid frontmatter block, names and places the file, and records its
   sources. Do not hand-write frontmatter or choose a path.
 - set_page_meta — change an existing page's frontmatter fields (domains, tags,
-  prerequisites, related, ...) in place, leaving the body untouched. Read the
-  page first: each list you supply replaces the entire list.
+  prerequisites, related, ...) in place. Add or remove individual relationship
+  targets. Other fields, including tags and domains, are replaced in full.
 - edit_file — change an existing page's body prose.
 
 ## Naming
