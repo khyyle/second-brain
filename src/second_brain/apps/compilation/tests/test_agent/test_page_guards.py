@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from second_brain.apps.compilation.services.agent.prompt import WIKI_TOOLS
 from second_brain.apps.compilation.services.agent.tools import (
     WikiToolExecutor,
     build_compilation_prompt,
@@ -12,6 +13,7 @@ from second_brain.apps.wiki.services.wiki_structure import (
     _parse_frontmatter,
     build_link_graph,
     discover_all_pages,
+    extract_typed_edges,
     rank_gaps,
     serialize_page,
 )
@@ -118,6 +120,50 @@ def test_write_page_does_not_infer_topic_identity_from_shared_words(
 
     assert response.startswith("Wrote")
     assert len(executor.changes) == 1
+
+
+@pytest.mark.parametrize("tool_name", ["write_page", "set_page_meta"])
+def test_relationships_are_optional_on_any_page(tool_name: str) -> None:
+    tool = next(tool for tool in WIKI_TOOLS if tool["name"] == tool_name)
+    schema = tool["input_schema"]
+    for field in ("prerequisites", "related"):
+        assert field not in schema["required"]
+        assert "any page" in schema["properties"][field]["description"]
+
+
+@pytest.mark.parametrize(
+    ("page_type", "field", "kind"),
+    [("problem", "concepts_tested", "tests"), ("project", "concepts_used", "uses")],
+)
+def test_relationships_keep_distinct_meanings_and_unwritten_targets(
+    executor: WikiToolExecutor, tmp_path: Path, page_type: str, field: str, kind: str
+) -> None:
+    executor.execute(
+        "write_page",
+        {
+            "type": page_type,
+            "title": "Rank Two",
+            "domains": ["mathematics"],
+            "body": "Apply [[svd]].",
+            "prerequisites": ["[[Orthonormal Bases]]"],
+            field: ["[[svd]]"],
+        },
+    )
+    executor.execute("set_page_meta", {"slug": "rank-two", "related": ["[[PCA]]"]})
+
+    pages = discover_all_pages(tmp_path / "wiki")
+    content = pages["rank-two"].path.read_text(encoding="utf-8")
+    assert set(extract_typed_edges(content)) == {
+        ("orthonormal-bases", "prerequisite"),
+        ("pca", "related"),
+        ("svd", kind),
+        ("svd", "mention"),
+    }
+    assert rank_gaps(pages, build_link_graph(pages)) == [
+        ("orthonormal-bases", 1),
+        ("pca", 1),
+        ("svd", 1),
+    ]
 
 
 def test_prompt_prioritizes_existing_gap_names_and_limits_the_list(tmp_path: Path) -> None:

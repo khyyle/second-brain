@@ -13,49 +13,28 @@ logger = logging.getLogger(__name__)
 _SCHEMA_HEADER = (
     "# Topic Schema — the compilation agent MUST read this before writing.\n"
     "# Domains live in frontmatter metadata, NOT in folder paths.\n"
-    "# Folders are typed buckets (concepts/, problems/, projects/, papers/, insights/).\n\n"
+    "# Folders are typed buckets (concepts/, problems/, projects/, papers/, insights/).\n"
+    "# prerequisites and related are optional lists of [[wikilinks]] on any page type.\n\n"
 )
+
+_COMMON_FRONTMATTER = ("title", "type", "domains", "tags", "prerequisites", "related")
 
 DEFAULT_SCHEMA: dict = {
     "content_types": {
         "concept": {
             "description": "What things ARE — definitions, theory, mathematical relationships",
             "directory": "concepts/",
-            "frontmatter": [
-                "title",
-                "type",
-                "domains",
-                "tags",
-                "prerequisites",
-                "related",
-                "sources",
-            ],
+            "frontmatter": [*_COMMON_FRONTMATTER, "sources"],
         },
         "problem": {
             "description": "Practice problems, exercises, drills, worked examples",
             "directory": "problems/",
-            "frontmatter": [
-                "title",
-                "type",
-                "domains",
-                "tags",
-                "difficulty",
-                "concepts_tested",
-                "sources",
-            ],
+            "frontmatter": [*_COMMON_FRONTMATTER, "difficulty", "concepts_tested", "sources"],
         },
         "project": {
             "description": "Things you BUILD — systems, experiments, applications",
             "directory": "projects/",
-            "frontmatter": [
-                "title",
-                "type",
-                "domains",
-                "tags",
-                "status",
-                "concepts_used",
-                "sources",
-            ],
+            "frontmatter": [*_COMMON_FRONTMATTER, "status", "concepts_used", "sources"],
         },
         "paper": {
             "description": (
@@ -63,16 +42,7 @@ DEFAULT_SCHEMA: dict = {
                 "key results, limitations; its concepts live in concepts/"
             ),
             "directory": "papers/",
-            "frontmatter": [
-                "title",
-                "type",
-                "domains",
-                "tags",
-                "authors",
-                "year",
-                "related",
-                "sources",
-            ],
+            "frontmatter": [*_COMMON_FRONTMATTER, "authors", "year", "sources"],
         },
         "insight": {
             "description": (
@@ -80,14 +50,7 @@ DEFAULT_SCHEMA: dict = {
                 "thinking; a single paper's takeaways belong on its papers/ page"
             ),
             "directory": "insights/",
-            "frontmatter": [
-                "title",
-                "type",
-                "domains",
-                "tags",
-                "key_takeaways",
-                "sources",
-            ],
+            "frontmatter": [*_COMMON_FRONTMATTER, "key_takeaways", "sources"],
         },
     },
     # Empty by default so the agent grows this vocab from the user's content over time

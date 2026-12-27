@@ -32,14 +32,14 @@ flowchart LR
 
 ## Page types
 
-You can open `wiki/` as an Obsidian vault or read the Markdown files in any text editor. Each page type has its own folder. During compilation, Second Brain asks the model for additional metadata based on the page type.
+You can open `wiki/` as an Obsidian vault or read the Markdown files in any text editor. Each page type has its own folder. During compilation, Second Brain asks the model for additional metadata based on the page type. All pages, however, have optional `prerequisites` and `related` fields.
 
-| Folder | Contents | Example | Optional frontmatter fields |
+| Folder | Contents | Example | Type specific fields |
 | --- | --- | --- | --- |
-| `concepts/` | Definitions, theory, and derivations | Spectral theorem | `prerequisites`, `related` |
+| `concepts/` | Definitions, theory, and derivations | Spectral theorem | None |
 | `problems/` | Exercises and worked examples | Computing a rank-2 approximation | `difficulty`, `concepts_tested` |
 | `projects/` | Systems you build or experiments you run | Image compression with truncated SVD | `status`, `concepts_used` |
-| `papers/` | A paper's argument, findings, and limitations | A comparison of algorithms for PCA | `authors`, `year`, `related` |
+| `papers/` | A paper's argument, findings, and limitations | A comparison of algorithms for PCA | `authors`, `year` |
 | `insights/` | Your own observations or conclusions drawn across sources | Choosing an image compression rank by analogy with PCA | `key_takeaways` |
 
 ## Anatomy of a wiki page
@@ -93,9 +93,12 @@ A **wikilink** uses the filename without the `.md` extension. For example, `[[sp
 
 A link in the body can simply mention another topic. Links in the frontmatter also tell you how the pages relate to one another.
 
-- A concept's `prerequisites` tell you what to read first. Its `related` links suggest further reading.
+- Links under `prerequisites` tell you what to read first. For example, a paper might rely on the spectral theorem without explaining it.
+- Links under `related` suggest further reading, such as an alternative method for solving the same problem.
 - On a problem page, `difficulty` is a text label such as `intermediate`, while `concepts_tested` links to the concepts the exercise tests.
 - A project's `concepts_used` links to the concepts the project applies.
+
+Both `prerequisites` and `related` can point to topics that don't have a page yet. Second Brain records these as [gaps](#gaps-and-orphans).
 
 The pages and their links form a **graph**. Each arrow points to the topic being referenced.
 
