@@ -76,8 +76,9 @@ code: `make dmg` checks release metadata but cannot detect unrelated source chan
 
 The build writes `dist/Second-Brain-<version>-arm64.dmg` with `Second Brain.app` and a shortcut
 to `/Applications`. Rebuilding the same version replaces the local image. The test checks
-its checksum and layout, copies the app into a temporary directory, ejects the image and
-compares the files, links and code signature with the build. Nothing goes into `/Applications`.
+its checksum and layout, copies the app into a temporary directory and ejects the image.
+It then compares the files and links with the build, checks that the GUI, backend, Node and
+Git are executable and verifies the copy's code signature. Nothing goes into `/Applications`.
 This is an ad hoc-signed app for local testing, not a notarized public download.
 
 ## Choose a release version

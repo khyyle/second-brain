@@ -1,6 +1,7 @@
 """Create or verify a local disk image from the existing standalone app."""
 
 import argparse
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -78,8 +79,13 @@ def _verify(image: Path) -> None:
             subprocess.run(["hdiutil", "detach", mount], check=True)
         # Check the copy after ejecting, without following links out of either tree.
         subprocess.run(["diff", "-qr", "--no-dereference", APP, copy], check=True)
+        # Matching file contents and signatures don't guarantee execute access.
+        for name in ("SecondBrainBar", "second-brain", "node", "git"):
+            executable = copy / "Contents/MacOS" / name
+            if not executable.is_file() or not os.access(executable, os.X_OK):
+                raise SystemExit(f"Not executable after eject: {executable}")
         subprocess.run(["codesign", "--verify", "--deep", "--strict", copy], check=True)
-    print(f"Verified {image}: layout, app contents, symlinks and signature passed.")
+    print(f"Verified {image}: layout, contents, symlinks, execute access and signature passed.")
 
 
 if __name__ == "__main__":
