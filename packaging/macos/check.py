@@ -54,6 +54,8 @@ def check_redistribution(app: Path) -> None:
     assert not (frameworks / "pymupdf").exists()
     for name in ("tqdm/__init__.py", "certifi/core.py"):
         assert (resources / name).stat().st_size, name
+    for name in ("direct_url.json", "uv_cache.json"):
+        assert not any(resources.glob(f"*.dist-info/{name}")), name
     for name in ("lxml/isoschematron", "sklearn/datasets/images"):
         assert not (resources / name).exists(), name
     fallback = resources / "docling_parse/pdf_resources/fonts/custom/Microsoft"

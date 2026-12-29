@@ -89,6 +89,8 @@ unused_data = (
 app_data = [
     entry for entry in analysis.datas
     if not entry[0].startswith(unused_data)
+    # The local wheel's installation metadata records the builder's checkout path.
+    and not entry[0].endswith((".dist-info/direct_url.json", ".dist-info/uv_cache.json"))
     and not (entry[0].startswith("django/") and entry[0].endswith((".mo", ".po")))
 ]
 notices = work / "Python.txt"
