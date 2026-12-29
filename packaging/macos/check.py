@@ -44,6 +44,7 @@ def check_redistribution(app: Path) -> None:
         "docling-parse/ams-OFL.txt",
         "docling-parse/Adobe-glyphs.txt",
         "docling-parse/pdfbox-notice-2.txt",
+        "docling-parse/silkscreen-OFL.txt",
     ):
         expected = (supplements / name).read_bytes()
         assert expected and (licenses / name).read_bytes() == expected, name

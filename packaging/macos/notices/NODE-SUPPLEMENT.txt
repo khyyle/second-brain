@@ -510,7 +510,7 @@ revision is not specified by the distributing package. The references identify
 matching source material; they do not assert byte-for-byte identity.
 
 ============================================================================
-openai - readable stream iterator adapted from Mattias Buelens's example
+openai and @anthropic-ai/sdk - readable stream iterator adapted from Mattias Buelens's example
 https://github.com/MattiasBuelens/web-streams-polyfill/pull/122#issuecomment-1627354490
 Source: https://github.com/MattiasBuelens/web-streams-polyfill/blob/d354a7457ca8a24030dbd0a135ee40baed7c774d/LICENSE
 
