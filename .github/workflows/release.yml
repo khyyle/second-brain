@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_LOCKED: "true"
+  UV_MANAGED_PYTHON: "true"
+  HF_HUB_OFFLINE: "1"
+
+jobs:
+  draft:
+    if: github.event_name == 'push' && github.event.created
+    concurrency: release-${{ github.ref }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a successful main CI run for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo '::error::The tagged commit is not on main.'
+            exit 1
+          fi
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          result=$(gh api "$runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1" \
+            --jq '.workflow_runs[0].conclusion')
+          if [[ $result != success ]]; then
+            echo "::error::No passing main CI for $GITHUB_SHA. Re-run after CI passes."
+            exit 1
+          fi
+      - &setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.6"
+          python-version: "3.11"
+      - &check-release
+        name: Check the version, remote tag and absence of an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version=$(uv version --short)
+          if [[ $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::Expected v$version from pyproject.toml, got $GITHUB_REF_NAME."
+            exit 1
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          # The release-by-tag endpoint excludes drafts. List both drafts and published releases.
+          tags=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::A release or draft already exists for $GITHUB_REF_NAME."
+            exit 1
+          fi
+          commit=$(gh api "$repo/commits/$GITHUB_REF" --jq .sha)
+          if [[ $commit != "$GITHUB_SHA" ]]; then
+            echo '::error::The remote tag no longer points to the triggering commit.'
+            exit 1
+          fi
+      - &package
+        id: package
+        name: Build and verify the standalone app and disk image
+        run: make package-check
+      # The tag or release may have changed during the build.
+      - *check-release
+      # Public Actions artifacts would expose the DMG before publication. Upload only to the draft.
+      - name: Create a draft and verify the uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG: ${{ steps.package.outputs.dmg }}
+        shell: bash
+        working-directory: dist
+        run: |
+          : "${DMG:?Packaging did not report a verified disk image}"
+          shasum -a 256 "$DMG" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "$DMG" SHA256SUMS \
+            --draft --verify-tag --title "Second Brain $GITHUB_REF_NAME" \
+            --generate-notes --notes 'The Apple Silicon app is ad hoc signed and not notarized.'
+          downloaded=$(mktemp -d)
+          gh release download "$GITHUB_REF_NAME" --dir "$downloaded" \
+            --pattern "$DMG" --pattern SHA256SUMS
+          cmp SHA256SUMS "$downloaded/SHA256SUMS"
+          (cd "$downloaded" && shasum -a 256 --check SHA256SUMS)
+          # --verify-tag checks existence, not whether the tag moved during upload.
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)
+          if [[ $commit != "$GITHUB_SHA" ]]; then
+            echo '::error::The tag moved during upload. Do not publish this draft.'
+            exit 1
+          fi
+
+  # Manual runs never receive release permissions, even when run against a tag.
+  verify:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *setup-uv
+      - *package

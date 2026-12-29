@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from second_brain import __version__
 from second_brain.macos_release import bundle_versions, check_app_metadata
 
 
@@ -12,6 +13,11 @@ def _manifest(root: Path, version: str = "0.12.3", build: str = "42") -> None:
     (root / "pyproject.toml").write_text(
         f'project.version = "{version}"\ntool.second-brain.release.build = {build}\n'
     )
+
+
+def test_checkout_matches_installed_distribution() -> None:
+    versions = bundle_versions(Path(__file__).resolve().parents[3])
+    assert versions["CFBundleShortVersionString"] == __version__
 
 
 def test_plist_versions_are_strings(tmp_path: Path) -> None:

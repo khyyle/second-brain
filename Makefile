@@ -3,7 +3,13 @@
 dev: ## Build the GUI and launch it with the local HTTP backend
 	uv run python scripts/dev.py
 
-release-candidate: ## Build and verify the app and DMG in order, without publishing
+prepare-release: ## Set VERSION=X.Y.Z, increment the Mac build and refresh uv.lock
+ifneq ($(origin VERSION),command line)
+	$(error Usage: make prepare-release VERSION=X.Y.Z)
+endif
+	uv run --directory . --project . --locked python packaging/macos/prepare_release.py "$$VERSION"
+
+package-check: ## Rebuild and test the standalone app and disk image
 	$(MAKE) package
 	$(MAKE) package-test
 	$(MAKE) dmg
@@ -64,4 +70,4 @@ help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: dev release-candidate package package-test dmg dmg-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
+.PHONY: dev prepare-release package-check package package-test dmg dmg-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help

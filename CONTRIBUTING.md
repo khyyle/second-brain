@@ -53,9 +53,9 @@ Run these from the repo root:
 | `make pi-test` | Test the Pi provider adapter after `make setup-pi` |
 | `make gui-test` | Run Swift tests |
 | `make gui-smoke` | Test the Swift client against the real backend in a temporary vault |
-| `make release-candidate` | Build and verify the app and DMG without publishing |
+| `make package-check` | Rebuild and test the standalone app and disk image |
 | `make package` | Build `dist/Second Brain.app` without installing it |
-| `make package-test` | Test a relocated copy of the built app offline |
+| `make package-test` | Test a relocated copy of the built app |
 | `make dmg` | Create a compressed disk image from the existing app |
 | `make dmg-test` | Mount the image read-only and verify a disposable copy after ejecting |
 | `make backend-check` | Validate the Django configuration |
@@ -64,35 +64,15 @@ Run these from the repo root:
 
 Backend features are located in `src/second_brain/apps/`, with tests beside each feature. Shared Python fixtures are in `conftest.py`. After changing a Django model, run `uv run python manage.py makemigrations --check --dry-run` to check for missing migrations.
 
-## Build a local Mac disk image
+## Releases
 
-```bash
-make release-candidate
-```
+1. Run `make prepare-release VERSION=X.Y.Z` with the next version. Review and commit `pyproject.toml` and `uv.lock` together. The command increments the Mac build number and leaves both files uncommitted.
+2. After merging, wait for CI to pass on the exact `main` commit. Tag that commit with `git tag vX.Y.Z <commit>` and push only that tag with `git push origin vX.Y.Z`.
+3. Wait for **Release** to verify the DMG and its uploaded checksum. Review the draft and generated notes in GitHub Releases. Only **Publish release** makes the assets public. The tag is public immediately.
 
-CI runs this same command. It runs `make package`, `make package-test`, `make dmg` and
-`make dmg-test` in order and stops at the first failure. Use the full sequence after changing
-code: `make dmg` checks release metadata but cannot detect unrelated source changes.
+The app is ad hoc signed, as opposed to being notarized. If an upload fails, inspect and discard any incomplete draft before re-running the tag workflow.
 
-The build writes `dist/Second-Brain-<version>-arm64.dmg` with `Second Brain.app` and a shortcut
-to `/Applications`. Rebuilding the same version replaces the local image. The test checks
-its checksum and layout, copies the app into a temporary directory and ejects the image.
-It then compares the files and links with the build, checks that the GUI, backend, Node and
-Git are executable and verifies the copy's code signature. Nothing goes into `/Applications`.
-This is an ad hoc-signed app for local testing, not a notarized public download.
-
-## Choose a release version
-
-Maintainers decide when to release. Commits, merges and tag pushes do not publish builds.
-Both release values live in `pyproject.toml`:
-
-- Set `project.version` with `uv version --no-sync X.Y.Z` and review `uv.lock` alongside it.
-  The Python distribution, both Mac apps (`CFBundleShortVersionString`) and the DMG use
-  the same three-part numeric version.
-- Set `tool.second-brain.release.build` (`CFBundleVersion`) to a positive integer higher
-  than any build shared with testers or users, even when the product version stays the same.
-  Check release history manually. Local builds and CI validate the format and packaged values
-  without incrementing either number, creating a tag or uploading files.
+For verification without a release, use `make package-check` or **Actions -> Release -> Run workflow**.
 
 ## Conventional Commits
 

@@ -97,3 +97,6 @@ if __name__ == "__main__":
         _create(image)
     else:
         _verify(image)
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            with Path(output).open("a", encoding="utf-8") as stream:
+                print(f"dmg={image.name}", file=stream)
