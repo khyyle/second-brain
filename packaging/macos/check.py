@@ -91,10 +91,13 @@ def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
         with pdfium.PdfDocument.new() as pdf:
             add_typed_page(pdf, sentence)
             pdf.save(home / "Paper.pdf")
-        with pdfium.PdfDocument.new() as scan:
+        with pdfium.PdfDocument.new() as scan, pdfium.PdfDocument.new() as mixed:
             add_scanned_page(scan, sentence)
             scan.save(home / "Scan.pdf")
-        paths.extend(str(home / name) for name in ("Paper.pdf", "Scan.pdf"))
+            add_typed_page(mixed, "Calibration preceded the experiment.")
+            mixed.import_pages(scan)
+            mixed.save(home / "Mixed.pdf")
+        paths.extend(str(home / name) for name in ("Paper.pdf", "Scan.pdf", "Mixed.pdf"))
     client.post("/imports", json={"paths": paths}).raise_for_status()
     deadline = time.monotonic() + (180 if models else 45)
     while True:
@@ -111,6 +114,10 @@ def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
         for name, lane in [("Paper", "docling"), ("Scan", "ocr")]:
             assert json.loads((raw / f"{name}.json").read_text())["parse_lane"] == lane
             assert "instrument recorded" in (raw / f"{name}.md").read_text(), name
+        mixed = json.loads((raw / "Mixed.json").read_text())
+        assert mixed["parse_lane"] == "hybrid"
+        first, second = (raw / "Mixed.md").read_text().split("\n\n---\n\n")
+        assert "Calibration preceded" in first and "instrument recorded" in second
         workers = client.get("/inference/status").raise_for_status().json()["worker_statuses"]
         for role in ("generation", "embedding"):
             assert workers[role]["phase"] == "ready", workers

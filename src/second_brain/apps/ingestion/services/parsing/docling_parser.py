@@ -7,14 +7,18 @@ Runs locally on Apple Silicon with MPS acceleration.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from second_brain.apps.ingestion.services.parsing.parser_protocol import (
     DocumentParser,
+    PageParseError,
     ParseBlock,
     ParseLane,
     ParseResult,
 )
+
+if TYPE_CHECKING:
+    from docling_core.types.doc import DoclingDocument
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +27,9 @@ logger = logging.getLogger(__name__)
 FORMULA_MODEL_MLX_WEIGHTS = "mlx-community/CodeFormulaV2-mlx-q8"
 
 _BLOCK_TYPE_MAP = {
-    "paragraph": "text",
-    "heading": "heading",
-    "list": "list",
+    "title": "heading",
+    "section_header": "heading",
+    "list_item": "list",
     "table": "table",
     "formula": "equation",
     "picture": "diagram",
@@ -84,6 +88,27 @@ class DoclingParser(DocumentParser):
 
         self._get_converter().initialize_pipeline(InputFormat.PDF)
 
+    def _convert(self, file_path: str) -> DoclingDocument:
+        from docling.datamodel.base_models import ConversionStatus
+
+        result = self._get_converter().convert(file_path)
+        # Docling can return partial success instead of raising for a failed page.
+        if result.status != ConversionStatus.SUCCESS:
+            raise PageParseError("Docling could not convert the entire PDF.")
+        return result.document
+
+    def parse_pages(self, file_path: str, page_numbers: list[int]) -> dict[int, str]:
+        """Export the requested 1-based pages of a mixed PDF in one conversion.
+
+        Use Docling's serializer rather than reconstructing Markdown from text
+        blocks. Tables, formulas and lists need their structure to render correctly.
+        """
+        doc = self._convert(file_path)
+        for number in page_numbers:
+            if number not in doc.pages:
+                raise PageParseError(f"Docling did not return page {number}.")
+        return {number: doc.export_to_markdown(page_no=number) for number in page_numbers}
+
     async def parse(self, file_path: str) -> ParseResult:
         """
         Parse a born-digital PDF into structured blocks via Docling.
@@ -99,39 +124,20 @@ class DoclingParser(DocumentParser):
             Markdown, blocks with bounding boxes, and diagram
             metadata extracted by Docling.
         """
-        converter = self._get_converter()
-        source = Path(file_path)
-        result = converter.convert(str(source))
-        doc = result.document
-
-        md_text = doc.export_to_markdown()
-
+        doc = self._convert(file_path)
         blocks: list[ParseBlock] = []
-        order = 0
-        for item in doc.iterate_items():
-            # iterate_items() yields tuples (key, element) or bare elements
-            # depending on Docling version — handle both
-            element = item[1] if isinstance(item, tuple) else item
-            label = getattr(element, "label", "paragraph")
-            text = getattr(element, "text", "") or ""
-            prov = getattr(element, "prov", [])
-
-            page_num = prov[0].page_no if prov else 1
-            bbox_val = None
-            if prov and hasattr(prov[0], "bbox"):
-                b = prov[0].bbox
-                bbox_val = (b.l, b.t, b.r, b.b) if b else None
-
+        for order, (item, _level) in enumerate(doc.iterate_items()):
+            location = item.prov[0] if item.prov else None
+            box = location.bbox if location else None
             blocks.append(
                 ParseBlock(
-                    content=text,
-                    block_type=_map_block_type(str(label)),
-                    page_number=page_num,
+                    content=getattr(item, "text", None),
+                    block_type=_map_block_type(item.label),
+                    page_number=location.page_no if location else 1,
                     reading_order=order,
-                    bbox=bbox_val,
+                    bbox=(box.l, box.t, box.r, box.b) if box else None,
                 )
             )
-            order += 1
 
         diagrams = [
             {
@@ -144,16 +150,12 @@ class DoclingParser(DocumentParser):
         ]
 
         return ParseResult(
-            markdown=md_text,
+            markdown=doc.export_to_markdown(),
             blocks=blocks,
             metadata={
-                "source": str(source),
+                "source": file_path,
                 "parse_lane": ParseLane.DOCLING.value,
-                "pages": (
-                    doc.num_pages()
-                    if hasattr(doc, "num_pages")
-                    else len({b.page_number for b in blocks})
-                ),
+                "pages": doc.num_pages(),
             },
             diagrams=diagrams,
         )

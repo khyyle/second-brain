@@ -41,6 +41,9 @@ class FakeDocling:
         self._typed_pages = typed_pages
         self.parse_calls = 0
 
+    def parse_pages(self, _file_path: str, page_numbers: list[int]) -> dict[int, str]:
+        return {n: f"DOCLING-p{n}" for n in page_numbers if n in self._typed_pages}
+
     async def parse(self, _file_path: str) -> ParseResult:
         self.parse_calls += 1
         blocks = [
