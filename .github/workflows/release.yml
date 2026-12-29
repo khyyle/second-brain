@@ -74,6 +74,7 @@ jobs:
             exit 1
           fi
       - &package
+        id: package
         name: Build and verify the standalone app and disk image
         run: make package-check
       # The tag or release may have changed during the build.
@@ -82,17 +83,18 @@ jobs:
       - name: Create a draft and verify the uploaded assets
         env:
           GH_TOKEN: ${{ github.token }}
+          DMG: ${{ steps.package.outputs.dmg }}
         shell: bash
         working-directory: dist
         run: |
-          image="Second-Brain-${GITHUB_REF_NAME#v}-arm64.dmg"
-          shasum -a 256 "$image" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "$image" SHA256SUMS \
-            --draft --verify-tag --target "$GITHUB_SHA" --title "Second Brain $GITHUB_REF_NAME" \
+          : "${DMG:?Packaging did not report a verified disk image}"
+          shasum -a 256 "$DMG" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "$DMG" SHA256SUMS \
+            --draft --verify-tag --title "Second Brain $GITHUB_REF_NAME" \
             --generate-notes --notes 'The Apple Silicon app is ad hoc signed and not notarized.'
           downloaded=$(mktemp -d)
           gh release download "$GITHUB_REF_NAME" --dir "$downloaded" \
-            --pattern "$image" --pattern SHA256SUMS
+            --pattern "$DMG" --pattern SHA256SUMS
           cmp SHA256SUMS "$downloaded/SHA256SUMS"
           (cd "$downloaded" && shasum -a 256 --check SHA256SUMS)
           # --verify-tag checks existence, not whether the tag moved during upload.

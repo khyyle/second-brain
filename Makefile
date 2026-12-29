@@ -4,7 +4,7 @@ dev: ## Build the GUI and launch it with the local HTTP backend
 	uv run python scripts/dev.py
 
 prepare-release: ## Set VERSION=X.Y.Z, increment the Mac build and refresh uv.lock
-	uv run --locked python packaging/macos/prepare_release.py "$$VERSION"
+	uv run --directory . --project . --locked python packaging/macos/prepare_release.py "$$VERSION"
 
 package-check: ## Rebuild and test the standalone app and disk image
 	$(MAKE) package

@@ -12,11 +12,14 @@ import pytest
 from second_brain.macos_release import bundle_versions
 
 PREPARE = Path(__file__).resolve().parents[3] / "packaging/macos/prepare_release.py"
+UV_PATH_OVERRIDES = ("UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY")
 
 
 @pytest.fixture
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    for name in UV_PATH_OVERRIDES:
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("UV_LOCKED", raising=False)
     monkeypatch.setenv("UV_OFFLINE", "1")
     monkeypatch.setenv("UV_PYTHON", sys.executable)
@@ -29,8 +32,13 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_prepare_updates_version_and_build(checkout: Path) -> None:
-    subprocess.run([sys.executable, PREPARE, "0.10.0"], check=True)
+@pytest.mark.parametrize("override", [None, *UV_PATH_OVERRIDES])
+def test_prepare_updates_version_and_build(checkout: Path, override: str | None) -> None:
+    env = os.environ.copy()
+    if override:
+        # The staged lock must resolve the new version, not this checkout's old manifest.
+        env[override] = str(checkout)
+    subprocess.run([sys.executable, PREPARE, "0.10.0"], env=env, check=True)
     assert bundle_versions(checkout) == {
         "CFBundleShortVersionString": "0.10.0",
         "CFBundleVersion": "43",

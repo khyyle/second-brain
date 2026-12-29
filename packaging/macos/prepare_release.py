@@ -31,7 +31,8 @@ def prepare_release(version: str) -> None:
         stage = Path(folder)
         (stage / manifest).write_text(tomlkit.dumps(document))
         (stage / lock).write_bytes(original_lock)
-        subprocess.run(["uv", "lock"], cwd=stage, check=True)
+        # Override uv's ambient project and working directory so it locks the staged version.
+        subprocess.run(["uv", "lock", "--directory", stage, "--project", "."], check=True)
         if manifest.read_bytes() != original_manifest or lock.read_bytes() != original_lock:
             raise ValueError("pyproject.toml or uv.lock changed during preparation. Retry.")
 
