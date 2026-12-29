@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import ctypes
 import json
 import os
 import signal
@@ -25,6 +26,25 @@ from second_brain.apps.ingestion.tests.test_parsing.pdf_samples import (
     add_typed_page,
 )
 from second_brain.macos_release import check_app_metadata
+
+
+def check_redistribution(app: Path) -> None:
+    """Catch changes in the macOS wheel's FFmpeg build."""
+    # OpenCV's package metadata doesn't describe the license of its linked codecs.
+    # Each FFmpeg library exports its own license string, e.g. avcodec_license().
+    expected = {"avcodec", "avdevice", "avfilter", "avformat", "avutil", "swresample", "swscale"}
+    found = set()
+    for path in (app / "Contents/Frameworks").rglob("lib*.dylib"):
+        name = path.name.partition(".")[0].removeprefix("lib")
+        assert name not in {"x264", "x265", "postproc", "vidstab", "rubberband"}, path
+        if path.is_symlink() or name not in expected:
+            continue
+        license_fn = getattr(ctypes.CDLL(str(path)), f"{name}_license")
+        license_fn.restype = ctypes.c_char_p
+        license_name = license_fn()
+        assert license_name == b"LGPL version 2.1 or later", (path, license_name)
+        found.add(name)
+    assert found == expected, f"Review changed FFmpeg libraries: {found ^ expected}"
 
 
 def check_bundle(app: Path) -> None:
@@ -212,6 +232,7 @@ def main() -> None:
         app = home / "Moved App.app"
         subprocess.run(["ditto", "dist/Second Brain.app", app], check=True)
         check_bundle(app)
+        check_redistribution(app)
         exercise(app, home, args.models)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         print("Relocation, API, CLI, Pi, MCP, ingestion, Git rollback and signature passed.")
