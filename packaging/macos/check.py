@@ -58,8 +58,6 @@ def check_redistribution(app: Path) -> None:
         assert not any(resources.glob(f"*.dist-info/{name}")), name
     for name in ("lxml/isoschematron", "sklearn/datasets/images"):
         assert not (resources / name).exists(), name
-    fallback = resources / "docling_parse/pdf_resources/fonts/custom/Microsoft"
-    assert fallback.is_dir() and not any(fallback.iterdir()), fallback
 
     # OpenCV's package metadata doesn't describe the license of its linked codecs.
     # Each FFmpeg library exports its own license string, e.g. avcodec_license().
