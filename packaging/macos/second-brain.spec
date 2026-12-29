@@ -64,6 +64,7 @@ datas += [
     (str(resources / "MenuBarIcon.png"), "."),
     (str(root / "LICENSE"), "licenses/second-brain"),
     (str(Path(SPECPATH) / "notices/docling-parse"), "licenses/docling-parse"),
+    (str(Path(SPECPATH) / "notices/native"), "licenses/native"),
     (str(venv / "bin/node.LICENSE"), "licenses"),
     (str(Path(SPECPATH) / "notices/NODE-SUPPLEMENT.txt"), "licenses"),
     (str(venv / "share/doc/git/licenses"), "licenses"),
