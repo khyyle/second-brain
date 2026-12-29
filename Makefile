@@ -15,6 +15,9 @@ package-check: ## Rebuild and test the standalone app and disk image
 	$(MAKE) dmg
 	$(MAKE) dmg-test
 
+release-sources: ## Fetch and verify matching third-party sources after package-check
+	build/macos/venv/bin/python -I packaging/macos/third_party_sources.py
+
 package: ## Build a standalone Apple Silicon app under dist/ without installing it
 	./packaging/macos/build.sh
 
@@ -70,4 +73,4 @@ help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: dev prepare-release package-check package package-test dmg dmg-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
+.PHONY: dev prepare-release package-check release-sources package package-test dmg dmg-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
