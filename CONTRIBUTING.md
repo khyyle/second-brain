@@ -68,9 +68,10 @@ Backend features are located in `src/second_brain/apps/`, with tests beside each
 
 1. Run `make prepare-release VERSION=X.Y.Z` with the next version. Review and commit `pyproject.toml` and `uv.lock` together. The command increments the Mac build number and leaves both files uncommitted.
 2. After merging, wait for CI to pass on the exact `main` commit. Tag that commit with `git tag vX.Y.Z <commit>` and push only that tag with `git push origin vX.Y.Z`.
-3. Wait for **Release** to download the draft’s DMG, third-party source archive and `SHA256SUMS` and verify both checksums. Keep the matching sources available wherever you offer the DMG. Review the draft and generated notes in GitHub Releases. Only **Publish release** makes the assets public. The tag is public immediately.
+3. Wait for **Release** to download the draft’s DMG, third-party source archive and `SHA256SUMS` and verify both checksums. If an upload fails, inspect and discard any incomplete draft before re-running the tag workflow.
+4. Confirm redistribution rights for the bundled code and data. Keep the matching sources available alongside every prebuilt app, including automatic updates. Review the draft and generated notes before choosing **Publish release**. The tag is public immediately, but the assets stay private until publication.
 
-The app is ad hoc signed, as opposed to being notarized. If an upload fails, inspect and discard any incomplete draft before re-running the tag workflow.
+The app is ad hoc signed and not notarized. The [source installer](README.md#installation) builds it on the user's Mac.
 
 To verify without uploading, run `make package-check` then `make release-sources` on Apple Silicon, or use **Actions -> Release -> Run workflow**. If a binary or download changes, review the [source inputs](packaging/macos/sources/inputs.txt), build instructions and [notices](packaging/macos/notices/README.md) before updating checksums.
 
