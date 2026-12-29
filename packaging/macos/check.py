@@ -29,8 +29,27 @@ from second_brain.macos_release import check_app_metadata
 
 
 def check_redistribution(app: Path) -> None:
-    """Catch changes in the macOS wheel's FFmpeg build."""
+    """Catch missing notices and regressions in the macOS wheel's FFmpeg build."""
     resources = app / "Contents/Resources"
+    for name in (
+        "second-brain/LICENSE",
+        "git/COPYING",
+        "node.LICENSE",
+        "NODE-SUPPLEMENT.txt",
+        "Python.txt",
+        "docling-parse/adobe-core14-readme.txt",
+        "docling-parse/ams-OFL.txt",
+        "docling-parse/Adobe-glyphs.txt",
+        "docling-parse/pdfbox-notice-2.txt",
+    ):
+        assert (resources / "licenses" / name).stat().st_size, name
+    notices = (resources / "licenses/Python.txt").read_text()
+    assert "BUILD_LICENSES/pdfium.txt" in notices and "pymupdf==" not in notices
+    frameworks = app / "Contents/Frameworks"
+    assert (frameworks / "pypdfium2_raw/libpdfium.dylib").is_file()
+    assert not (frameworks / "pymupdf").exists()
+    for name in ("tqdm/__init__.py", "certifi/core.py"):
+        assert (resources / name).stat().st_size, name
     for name in (
         "lxml/isoschematron",
         "sklearn/datasets/images",

@@ -14,6 +14,9 @@ from PyInstaller.utils.hooks import (
 
 from second_brain.macos_release import bundle_versions
 
+sys.path.insert(0, SPECPATH)
+from python_notices import write_notices
+
 root = Path(SPECPATH).parents[1]
 resources = root / "gui/SecondBrainBar/Resources"
 info = plistlib.loads((resources / "Info.plist").read_bytes())
@@ -60,7 +63,9 @@ for package in ("llama_cpp", "sqlite_vec"):
 datas += [
     (str(resources / "MenuBarIcon.png"), "."),
     (str(root / "LICENSE"), "licenses/second-brain"),
+    (str(Path(SPECPATH) / "notices/docling-parse"), "licenses/docling-parse"),
     (str(venv / "bin/node.LICENSE"), "licenses"),
+    (str(Path(SPECPATH) / "notices/NODE-SUPPLEMENT.txt"), "licenses"),
     (str(venv / "share/doc/git/licenses"), "licenses"),
     (str(helper / "pi-helper.mjs"), pi),
     (str(helper / "node_modules"), f"{pi}/node_modules"),
@@ -69,6 +74,8 @@ analysis = Analysis(
     ["entry.py"], binaries=binaries, datas=datas, hiddenimports=hidden,
     # Local inference needs neither training datasets nor XML Schematron validation.
     excludes=["datasets", "pyarrow", "lxml.isoschematron"],
+    # Ship the source alongside the bytecode of these MPL-covered modules.
+    module_collection_mode={"certifi": "pyz+py", "tqdm": "pyz+py"},
 )
 # Transformers can discover an excluded package via leftover wheel metadata.
 # The local API uses neither the Django admin site nor translations (USE_I18N=False).
@@ -83,6 +90,13 @@ app_data = [
     if not entry[0].startswith(unused_data)
     and not (entry[0].startswith("django/") and entry[0].endswith((".mo", ".po")))
 ]
+notices = work / "Python.txt"
+write_notices(
+    (src for table in (analysis.pure, analysis.scripts, analysis.binaries, app_data)
+     for _, src, kind in table if kind != "SYMLINK"),
+    notices,
+)
+app_data.append(("licenses/Python.txt", str(notices), "DATA"))
 backend = EXE(
     PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True,
     name="second-brain", console=True, target_arch="arm64", upx=False,
