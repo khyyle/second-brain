@@ -1,12 +1,16 @@
 """Exercise the LightOn adapter without downloading or loading model weights."""
 
 import sys
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pypdfium2 as pdfium
 import pytest
 from markdown_it import MarkdownIt
+from PIL import Image
+from pypdfium2 import raw
 
 from second_brain.apps.inference.catalog import ModelArtifact
 from second_brain.apps.ingestion.services.parsing import lighton
@@ -17,6 +21,27 @@ from second_brain.apps.ingestion.services.parsing.ocr_parser import (
 )
 from second_brain.apps.ingestion.services.parsing.parser_protocol import PageParseError
 from second_brain.pipeline_config import OCRPrecision
+
+
+def test_render_rotated_ink_annotation_at_200_dpi(tmp_path: Path) -> None:
+    path = tmp_path / "ink.pdf"
+    with pdfium.PdfDocument.new() as pdf:
+        page = pdf.new_page(144, 72)
+        page.set_rotation(90)
+        ink = raw.FPDFPage_CreateAnnot(page, raw.FPDF_ANNOT_INK)
+        try:
+            assert raw.FPDFAnnot_SetRect(ink, raw.FS_RECTF(0, 72, 144, 0))
+            stroke = (raw.FS_POINTF * 2)((10, 36), (134, 36))
+            assert raw.FPDFAnnot_AddInkStroke(ink, stroke, len(stroke)) == 0
+        finally:
+            raw.FPDFPage_CloseAnnot(ink)
+        pdf.save(path)
+
+    (rendered,) = LightOnParser.render_pdf_pages(path)
+    with Image.open(BytesIO(rendered.png_bytes)) as image:
+        assert image.size == (200, 400)
+        assert image.getpixel((100, 200)) == (0, 0, 0)
+        assert image.getpixel((10, 10)) == (255, 255, 255)
 
 
 @pytest.mark.parametrize("precision", ["4bit", "8bit"])

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import httpx
-import pymupdf
+import pypdfium2 as pdfium
 from huggingface_hub.constants import HF_HUB_CACHE
 from macholib.mach_o import CPU_TYPE_NAMES, LC_BUILD_VERSION, LC_RPATH, LC_VERSION_MIN_MACOSX
 from macholib.MachO import MachO
@@ -20,6 +20,10 @@ from macholib.util import iter_platform_files
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from second_brain.apps.ingestion.tests.test_parsing.pdf_samples import (
+    add_scanned_page,
+    add_typed_page,
+)
 from second_brain.macos_release import check_app_metadata
 
 
@@ -83,14 +87,12 @@ def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
     note.write_text("# Example\nA standalone note.\n")
     paths = [str(note)]
     if models:
-        with pymupdf.open() as pdf:
-            page = pdf.new_page(width=400, height=300)
-            page.insert_text((30, 90), "The instrument recorded a signal.", fontsize=16)
-            image = page.get_pixmap(dpi=200).tobytes("png")
+        sentence = "The instrument recorded a signal."
+        with pdfium.PdfDocument.new() as pdf:
+            add_typed_page(pdf, sentence)
             pdf.save(home / "Paper.pdf")
-        with pymupdf.open() as scan:
-            page = scan.new_page(width=400, height=300)
-            page.insert_image(page.rect, stream=image)
+        with pdfium.PdfDocument.new() as scan:
+            add_scanned_page(scan, sentence)
             scan.save(home / "Scan.pdf")
         paths.extend(str(home / name) for name in ("Paper.pdf", "Scan.pdf"))
     client.post("/imports", json={"paths": paths}).raise_for_status()

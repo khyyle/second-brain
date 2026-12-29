@@ -15,9 +15,10 @@ dependencies = [
     "tomlkit",
     "pydantic>=2.0",
     "watchdog",
-    "pymupdf",
     # PDF parsing (local)
     "docling",
+    "pypdfium2>=5.7,<6",
+    "pillow>=10",
     "tqdm",
     "markdown-it-py>=4,<5",
     # LightOnOCR runs locally on Apple Silicon.
