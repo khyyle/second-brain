@@ -1,5 +1,7 @@
 """Prepare version metadata for review without committing, tagging or publishing."""
 
+import fcntl
+import os
 import subprocess
 import sys
 import tempfile
@@ -11,7 +13,20 @@ from second_brain.macos_release import bundle_versions, version_tuple
 
 
 def prepare_release(version: str) -> None:
-    """Update the manifest and lockfile only after the new version resolves successfully."""
+    """Allow only one release preparation per checkout, including during rollback."""
+    # The directory stays in place when the manifest and lockfile are replaced.
+    directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("Release preparation is already running in this checkout.") from error
+        _update_version(version)
+    finally:
+        os.close(directory)
+
+
+def _update_version(version: str) -> None:
     manifest = Path("pyproject.toml")
     lock = Path("uv.lock")
     original_manifest = manifest.read_bytes()

@@ -1,5 +1,6 @@
 """Exercise release preparation in an isolated, dependency-free checkout."""
 
+import fcntl
 import os
 import stat
 import subprocess
@@ -11,7 +12,8 @@ import pytest
 
 from second_brain.macos_release import bundle_versions
 
-PREPARE = Path(__file__).resolve().parents[3] / "packaging/macos/prepare_release.py"
+ROOT = Path(__file__).resolve().parents[3]
+PREPARE = ROOT / "packaging/macos/prepare_release.py"
 UV_PATH_OVERRIDES = ("UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY")
 
 
@@ -30,6 +32,34 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     subprocess.run(["uv", "lock"], check=True)
     return tmp_path
+
+
+def test_make_rejects_inherited_version(checkout: Path) -> None:
+    result = subprocess.run(
+        ["make", "-f", ROOT / "Makefile", "prepare-release"],
+        cwd=checkout,
+        env={**os.environ, "VERSION": "0.10.0"},
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode != 0
+    assert "make prepare-release VERSION=X.Y.Z" in result.stderr
+
+
+def test_overlapping_preparation_leaves_checkout_unchanged(checkout: Path) -> None:
+    files = [checkout / "pyproject.toml", checkout / "uv.lock"]
+    original = [path.read_bytes() for path in files]
+    directory = os.open(checkout, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        result = subprocess.run(
+            [sys.executable, PREPARE, "0.10.0"], text=True, capture_output=True, timeout=10
+        )
+    finally:
+        os.close(directory)
+    assert result.returncode != 0
+    assert "already running" in result.stderr
+    assert [path.read_bytes() for path in files] == original
 
 
 @pytest.mark.parametrize("override", [None, *UV_PATH_OVERRIDES])
