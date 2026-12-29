@@ -46,4 +46,4 @@ jobs:
       - name: Swift and backend integration
         run: make gui-smoke
       - name: Build and verify the standalone app and disk image
-        run: make release-candidate
+        run: make package-check
