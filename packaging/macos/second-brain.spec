@@ -37,8 +37,18 @@ datas += collect_data_files("second_brain.apps.wiki", subdir="obsidian")
 hidden += collect_submodules("second_brain", filter=lambda name: "tests" not in name.split("."))
 hidden += collect_submodules("mlx_vlm.models")
 hidden += ["mlx._reprlib_fix"]
-for package in ("docling_core", "docling_parse", "docling_ibm_models", "mlx", "llama_cpp"):
+for package in ("docling_core", "docling_ibm_models", "mlx", "llama_cpp"):
     datas += collect_data_files(package)
+# docling-parse 5.8 reads only the immediate AFMs and the active CID and glyph maps.
+unused_pdf_data = [
+    "fonts/custom/Microsoft/duplicates/**", "fonts/custom/Microsoft/undefined/**",
+    "glyphs/custom/TeX/**", "glyphs/custom/MathematicalPi/MathematicalPi.dat*",
+    "cmap-resources.txt", "cmap-resources/deprecated/**", "cmap-resources/Adobe-Identity-0/**",
+    "cmap-resources/Adobe-Japan1-7/jis*.txt",
+]
+datas += collect_data_files(
+    "docling_parse", excludes=[f"pdf_resources/{pattern}" for pattern in unused_pdf_data],
+)
 for distribution in (
     "docling-core", "docling-ibm-models", "docling-parse", "llama-cpp-python",
     "mlx", "mlx-vlm", "django-ninja", "mcp", "second-brain",
@@ -55,7 +65,24 @@ datas += [
     (str(helper / "pi-helper.mjs"), pi),
     (str(helper / "node_modules"), f"{pi}/node_modules"),
 ]
-analysis = Analysis(["entry.py"], binaries=binaries, datas=datas, hiddenimports=hidden)
+analysis = Analysis(
+    ["entry.py"], binaries=binaries, datas=datas, hiddenimports=hidden,
+    # Local inference needs neither training datasets nor XML Schematron validation.
+    excludes=["datasets", "pyarrow", "lxml.isoschematron"],
+)
+# Transformers can discover an excluded package via leftover wheel metadata.
+# The local API uses neither the Django admin site nor translations (USE_I18N=False).
+unused_data = (
+    "datasets-", "pyarrow-", "django/contrib/admin/static/", "django/contrib/gis/static/",
+    "docx/templates/", "pptx/templates/", "jsonschema/benchmarks/",
+    "sklearn/datasets/data/", "sklearn/datasets/descr/", "sklearn/datasets/images/",
+    "sklearn/datasets/tests/",
+)
+app_data = [
+    entry for entry in analysis.datas
+    if not entry[0].startswith(unused_data)
+    and not (entry[0].startswith("django/") and entry[0].endswith((".mo", ".po")))
+]
 backend = EXE(
     PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True,
     name="second-brain", console=True, target_arch="arm64", upx=False,
@@ -68,6 +95,6 @@ executables = [
     ("git", str(venv / "bin/git"), "EXECUTABLE"),
 ]
 app = BUNDLE(
-    executables, backend, analysis.binaries, analysis.datas,
+    executables, backend, analysis.binaries, app_data,
     name="Second Brain.app", icon=str(work / "AppIcon.icns"), info_plist=info,
 )

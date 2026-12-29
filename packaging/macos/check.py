@@ -30,6 +30,15 @@ from second_brain.macos_release import check_app_metadata
 
 def check_redistribution(app: Path) -> None:
     """Catch changes in the macOS wheel's FFmpeg build."""
+    resources = app / "Contents/Resources"
+    for name in (
+        "lxml/isoschematron",
+        "sklearn/datasets/images",
+        "docling_parse/pdf_resources/fonts/custom/Microsoft/duplicates",
+        "docling_parse/pdf_resources/fonts/custom/Microsoft/undefined",
+    ):
+        assert not (resources / name).exists(), name
+
     # OpenCV's package metadata doesn't describe the license of its linked codecs.
     # Each FFmpeg library exports its own license string, e.g. avcodec_license().
     expected = {"avcodec", "avdevice", "avfilter", "avformat", "avutil", "swresample", "swscale"}
