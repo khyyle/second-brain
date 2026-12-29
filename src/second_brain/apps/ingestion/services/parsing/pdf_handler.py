@@ -29,7 +29,7 @@ from second_brain.apps.ingestion.services.parsing.parser_protocol import (
     ParseLane,
     ParseResult,
 )
-from second_brain.apps.ingestion.services.parsing.pdf_routing import classify_pdf_pages
+from second_brain.apps.ingestion.services.parsing.pdf_routing import inspect_pdf_pages
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.errors import SecondBrainError
 from second_brain.pipeline_config import OCRPrecision, PipelineConfig
@@ -423,9 +423,17 @@ async def process_pdf(
         else:
             check_parser_available(ParseLane.OCR)
             result, cache_stats = await _parse_handwritten_with_cache(file_path, manifest, config)
+        # An override skips inspection, so there are no measured counts to report.
+        result.metadata["page_routes"] = [
+            {"page_number": n, "lane": forced_lane.value, "reason": "forced"}
+            for n in range(1, result.metadata["pages"] + 1)
+        ]
     else:
-        page_lanes = classify_pdf_pages(file_path)
-        result, cache_stats = await _parse_routed(file_path, page_lanes, manifest, config)
+        routes = inspect_pdf_pages(file_path)
+        result, cache_stats = await _parse_routed(
+            file_path, [r.lane for r in routes], manifest, config
+        )
+        result.metadata["page_routes"] = [r.metadata(n) for n, r in enumerate(routes, 1)]
 
     content_hash = _hash_text(result.markdown)
     prior_hash = (

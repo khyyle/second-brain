@@ -116,6 +116,7 @@ def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
             assert "instrument recorded" in (raw / f"{name}.md").read_text(), name
         mixed = json.loads((raw / "Mixed.json").read_text())
         assert mixed["parse_lane"] == "hybrid"
+        assert [route["lane"] for route in mixed["page_routes"]] == ["docling", "ocr"]
         first, second = (raw / "Mixed.md").read_text().split("\n\n---\n\n")
         assert "Calibration preceded" in first and "instrument recorded" in second
         workers = client.get("/inference/status").raise_for_status().json()["worker_statuses"]

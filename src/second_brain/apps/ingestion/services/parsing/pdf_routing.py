@@ -107,6 +107,17 @@ class PageRoute:
             return cls(ParseLane.OCR, "sparse_text_with_image", chars, sfns, images)
         return cls(ParseLane.DOCLING, "default", chars, sfns, images)
 
+    def metadata(self, page_number: int) -> dict[str, str | int]:
+        """Serialize the rule and counts for the PDF's JSON sidecar."""
+        return {
+            "page_number": page_number,
+            "lane": self.lane.value,
+            "reason": self.reason,
+            "text_chars": self.text_chars,
+            "sfns_fonts": self.sfns_fonts,
+            "images": self.images,
+        }
+
 
 def classify_page(page: pdfium.PdfPage) -> ParseLane:
     """Classify a single PDF page into a parse lane.

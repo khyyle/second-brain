@@ -123,6 +123,36 @@ def test_docling_preserves_item_types_coordinates_and_reading_order(
     assert data["diagrams"][0]["page"] == 3
 
 
+def test_sidecar_explains_each_route_without_copying_text(
+    mixed_pdf: Path, conversion: SimpleNamespace, config: PipelineConfig
+) -> None:
+    ingest = process_pdf_sync(mixed_pdf, config.raw_dir, config)
+    data = json.loads(ingest.md_path.with_suffix(".json").read_text())
+    routes = data["page_routes"]
+    assert [(r["page_number"], r["lane"], r["reason"]) for r in routes] == [
+        (1, "docling", "default"),
+        (2, "ocr", "sparse_text_with_image"),
+        (3, "docling", "default"),
+        (4, "docling", "default"),
+    ]
+    assert routes[0]["text_chars"] == len("First typed passage here.")
+    assert routes[1]["images"] == 1
+    assert routes[1]["sfns_fonts"] == routes[1]["text_chars"] == 0
+    assert routes[3]["images"] == routes[3]["text_chars"] == 0
+    assert "typed passage" not in json.dumps(routes)
+
+
+@pytest.mark.parametrize("lane", ["ocr", "docling"])
+def test_forced_routes_do_not_report_invented_page_counts(
+    mixed_pdf: Path, conversion: SimpleNamespace, config: PipelineConfig, lane: str
+) -> None:
+    ingest = process_pdf_sync(mixed_pdf, config.raw_dir, config, force_lane=lane)
+    data = json.loads(ingest.md_path.with_suffix(".json").read_text())
+    assert data["page_routes"] == [
+        {"page_number": number, "lane": lane, "reason": "forced"} for number in range(1, 5)
+    ]
+
+
 def test_missing_typed_page_is_not_a_blank_page(
     mixed_pdf: Path, conversion: SimpleNamespace, config: PipelineConfig
 ) -> None:
