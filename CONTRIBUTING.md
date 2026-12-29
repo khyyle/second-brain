@@ -64,6 +64,16 @@ Run these from the repo root:
 
 Backend features are located in `src/second_brain/apps/`, with tests beside each feature. Shared Python fixtures are in `conftest.py`. After changing a Django model, run `uv run python manage.py makemigrations --check --dry-run` to check for missing migrations.
 
+## Releases
+
+1. Run `make prepare-release VERSION=X.Y.Z` with the next version. Review and commit `pyproject.toml` and `uv.lock` together. The command increments the Mac build number and leaves both files uncommitted.
+2. After merging, wait for CI to pass on the exact `main` commit. Tag that commit with `git tag vX.Y.Z <commit>` and push only that tag with `git push origin vX.Y.Z`.
+3. Wait for **Release** to verify the DMG and its uploaded checksum. Review the draft and generated notes in GitHub Releases. Only **Publish release** makes the assets public. The tag is public immediately.
+
+The app is ad hoc signed, as opposed to being notarized. If an upload fails, inspect and discard any incomplete draft before re-running the tag workflow.
+
+For verification without a release, use `make package-check` or **Actions -> Release -> Run workflow**.
+
 ## Conventional Commits
 
 All commit messages must follow the [Conventional Commits](https://www.conventionalcommits.org/) spec. This is enforced by a `commit-msg` hook installed via `make install-hooks`.

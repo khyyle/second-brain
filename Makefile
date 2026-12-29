@@ -3,6 +3,9 @@
 dev: ## Build the GUI and launch it with the local HTTP backend
 	uv run python scripts/dev.py
 
+prepare-release: ## Set VERSION=X.Y.Z, increment the Mac build and refresh uv.lock
+	uv run --locked python packaging/macos/prepare_release.py "$$VERSION"
+
 package-check: ## Rebuild and test the standalone app and disk image
 	$(MAKE) package
 	$(MAKE) package-test
@@ -64,4 +67,4 @@ help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: dev package-check package package-test dmg dmg-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help
+.PHONY: dev prepare-release package-check package package-test dmg dmg-test setup-pi pi-test gui-test gui-smoke backend backend-check backend-test install-hooks test lint format typecheck check help

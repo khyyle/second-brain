@@ -1,6 +1,6 @@
 [project]
 name = "second-brain"
-version = "0.1.0"
+version = "0.3.0"
 description = "Local-first automated knowledge base with agentic LLM compilation"
 readme = "README.md"
 license = "MIT"
@@ -58,7 +58,7 @@ build-backend = "hatchling.build"
 packages = ["src/second_brain"]
 
 [tool.second-brain.release]
-build = 1
+build = 2
 
 [tool.ruff]
 line-length = 99
