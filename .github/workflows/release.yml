@@ -77,6 +77,10 @@ jobs:
         id: package
         name: Build and verify the standalone app and disk image
         run: make package-check
+      - &sources
+        id: sources
+        name: Package and verify corresponding third-party sources
+        run: make release-sources
       # The tag or release may have changed during the build.
       - *check-release
       # Public Actions artifacts would expose the DMG before publication. Upload only to the draft.
@@ -84,17 +88,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DMG: ${{ steps.package.outputs.dmg }}
+          SOURCES: ${{ steps.sources.outputs.sources }}
         shell: bash
         working-directory: dist
         run: |
           : "${DMG:?Packaging did not report a verified disk image}"
-          shasum -a 256 "$DMG" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "$DMG" SHA256SUMS \
+          : "${SOURCES:?Packaging did not report verified third-party sources}"
+          shasum -a 256 "$DMG" "$SOURCES" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "$DMG" "$SOURCES" SHA256SUMS \
             --draft --verify-tag --title "Second Brain $GITHUB_REF_NAME" \
-            --generate-notes --notes 'The Apple Silicon app is ad hoc signed and not notarized.'
+            --generate-notes --notes "Install from $DMG (Apple Silicon, ad hoc signed, not notarized). Matching third-party sources and build instructions are in $SOURCES."
           downloaded=$(mktemp -d)
           gh release download "$GITHUB_REF_NAME" --dir "$downloaded" \
-            --pattern "$DMG" --pattern SHA256SUMS
+            --pattern "$DMG" --pattern "$SOURCES" --pattern SHA256SUMS
           cmp SHA256SUMS "$downloaded/SHA256SUMS"
           (cd "$downloaded" && shasum -a 256 --check SHA256SUMS)
           # --verify-tag checks existence, not whether the tag moved during upload.
@@ -113,3 +119,4 @@ jobs:
       - *checkout
       - *setup-uv
       - *package
+      - *sources
