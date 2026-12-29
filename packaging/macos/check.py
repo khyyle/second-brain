@@ -50,13 +50,10 @@ def check_redistribution(app: Path) -> None:
     assert not (frameworks / "pymupdf").exists()
     for name in ("tqdm/__init__.py", "certifi/core.py"):
         assert (resources / name).stat().st_size, name
-    for name in (
-        "lxml/isoschematron",
-        "sklearn/datasets/images",
-        "docling_parse/pdf_resources/fonts/custom/Microsoft/duplicates",
-        "docling_parse/pdf_resources/fonts/custom/Microsoft/undefined",
-    ):
+    for name in ("lxml/isoschematron", "sklearn/datasets/images"):
         assert not (resources / name).exists(), name
+    fallback = resources / "docling_parse/pdf_resources/fonts/custom/Microsoft"
+    assert fallback.is_dir() and not any(fallback.iterdir()), fallback
 
     # OpenCV's package metadata doesn't describe the license of its linked codecs.
     # Each FFmpeg library exports its own license string, e.g. avcodec_license().

@@ -42,15 +42,15 @@ hidden += collect_submodules("mlx_vlm.models")
 hidden += ["mlx._reprlib_fix"]
 for package in ("docling_core", "docling_ibm_models", "mlx", "llama_cpp"):
     datas += collect_data_files(package)
-# docling-parse 5.8 reads only the immediate AFMs and the active CID and glyph maps.
-unused_pdf_data = [
-    "fonts/custom/Microsoft/duplicates/**", "fonts/custom/Microsoft/undefined/**",
+# Exclude fallback metrics without confirmed redistribution terms, plus unused maps.
+excluded_pdf_data = [
+    "fonts/custom/Microsoft/**",
     "glyphs/custom/TeX/**", "glyphs/custom/MathematicalPi/MathematicalPi.dat*",
     "cmap-resources.txt", "cmap-resources/deprecated/**", "cmap-resources/Adobe-Identity-0/**",
     "cmap-resources/Adobe-Japan1-7/jis*.txt",
 ]
 datas += collect_data_files(
-    "docling_parse", excludes=[f"pdf_resources/{pattern}" for pattern in unused_pdf_data],
+    "docling_parse", excludes=[f"pdf_resources/{pattern}" for pattern in excluded_pdf_data],
 )
 for distribution in (
     "docling-core", "docling-ibm-models", "docling-parse", "llama-cpp-python",
@@ -112,3 +112,5 @@ app = BUNDLE(
     executables, backend, analysis.binaries, app_data,
     name="Second Brain.app", icon=str(work / "AppIcon.icns"), info_plist=info,
 )
+# Docling enumerates this directory and parses every file, even a placeholder.
+Path(app.name, "Contents/Resources/docling_parse/pdf_resources/fonts/custom/Microsoft").mkdir()
