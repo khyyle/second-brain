@@ -97,7 +97,7 @@ jobs:
           shasum -a 256 "$DMG" "$SOURCES" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" "$DMG" "$SOURCES" SHA256SUMS \
             --draft --verify-tag --title "Second Brain $GITHUB_REF_NAME" \
-            --generate-notes --notes "Install from $DMG (Apple Silicon, ad hoc signed, not notarized). Matching third-party sources and build instructions are in $SOURCES."
+            --generate-notes --notes "[Install from source](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md#installation). The Apple Silicon app in $DMG is ad hoc signed and not notarized. See $SOURCES for matching third-party sources and build instructions."
           downloaded=$(mktemp -d)
           gh release download "$GITHUB_REF_NAME" --dir "$downloaded" \
             --pattern "$DMG" --pattern "$SOURCES" --pattern SHA256SUMS
