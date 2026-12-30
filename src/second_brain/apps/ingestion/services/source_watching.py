@@ -11,8 +11,8 @@ from second_brain.apps.ingestion.services.source_staging import (
     source_name,
     stage_source_copy,
 )
-from second_brain.django_config.errors import ServiceError
-from second_brain.django_config.vault_storage import vault_lock
+from second_brain.django_config.errors import ConflictError, ServiceError
+from second_brain.django_config.vault_storage import vault_lock, work_admission
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig
 
@@ -99,7 +99,7 @@ class SourceWatcher:
             name, path = key
             if self._staged.get(key) != version:
                 try:
-                    with vault_lock("imports"):
+                    with work_admission(), vault_lock("imports"):
                         # A removal or another copy can finish while we wait for the lock.
                         if path.resolve() != path or _version(path) != version:
                             continue
@@ -107,7 +107,8 @@ class SourceWatcher:
                             _discover_drop(path, name, version, config, manifest)
                         else:
                             stage_source_copy(path, name, config, manifest)
-                except FileNotFoundError:
+                except (FileNotFoundError, ConflictError):
+                    # A changing file or an app update can wait for the next scan.
                     continue
                 except (OSError, ServiceError) as exc:
                     logger.warning("Could not stage %s: %s", path, exc)

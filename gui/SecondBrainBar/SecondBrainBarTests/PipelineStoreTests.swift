@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import SecondBrainBar
 
@@ -8,30 +9,37 @@ final class PipelineStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testUpdateChecksCurrentWorkEvenWithThePanelHidden() async throws {
-        var snapshot = APIFixtures.desktop()
+    func testUpdateHoldsOffNewWorkUntilShutdownAndReleasesOnFailure() async throws {
+        var ready = false
         let harness = try APITestHarness { request in
-            XCTAssertEqual(request.url?.path, "/v1/desktop-state")
-            return (200, snapshot)
+            XCTAssertEqual(request.url?.path, "/v1/update-readiness")
+            return (200, ["ready": ready, "reason": ready ? "" : "Import in progress."])
         }
+        let locks = harness.config.vaultRoot.appending(path: ".backend/locks")
+        try FileManager.default.createDirectory(at: locks, withIntermediateDirectories: true)
+        let worker = open(locks.appending(path: "update.lock").path, O_RDWR | O_CREAT, 0o600)
+        XCTAssertGreaterThanOrEqual(worker, 0)
+        defer { close(worker) }
         let store = PipelineStore(config: harness.config, api: harness.client)
-        await store.refreshNow()
-        for status in ["queued", "running"] {
-            snapshot = APIFixtures.desktop(jobs: [["job": APIFixtures.job(status: status), "progress": [:]]])
-            let ready = try await store.readyForUpdate()
-            XCTAssertFalse(ready)
+        do {
+            try await store.withIdlePipeline { XCTFail("Must not shut down during an import") }
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Import in progress.")
         }
-        snapshot = APIFixtures.desktop()
-        snapshot["imports"] = [APIFixtures.importFile(status: "processing")]
-        let importing = try await store.readyForUpdate()
-        XCTAssertFalse(importing)
-        snapshot["imports"] = [APIFixtures.importFile(status: "complete")]
-        snapshot["triage_status"] = ["current_source": "a.md"]
-        let triaging = try await store.readyForUpdate()
-        XCTAssertFalse(triaging)
-        snapshot["triage_status"] = nil
-        let idle = try await store.readyForUpdate()
-        XCTAssertTrue(idle)
+        XCTAssertEqual(flock(worker, LOCK_SH | LOCK_NB), 0)
+        ready = true
+        do {
+            try await store.withIdlePipeline { XCTFail("Worker is starting work") }
+        } catch is BackendError {}
+        XCTAssertEqual(flock(worker, LOCK_UN), 0)
+        var stopped = false
+        try await store.withIdlePipeline {
+            XCTAssertEqual(flock(worker, LOCK_SH | LOCK_NB), -1)
+            XCTAssertEqual(errno, EWOULDBLOCK)
+            stopped = true
+        }
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(flock(worker, LOCK_SH | LOCK_NB), 0)
     }
 
     @MainActor

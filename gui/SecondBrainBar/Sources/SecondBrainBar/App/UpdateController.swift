@@ -23,14 +23,15 @@ final class UpdateController: NSObject, ObservableObject, SPUUpdaterDelegate {
         guard try await backend.canReplaceBundle() else {
             throw BackendError(message: "Close other copies of Second Brain and stop CLI and MCP clients, then quit again.")
         }
-        if backend.isRunning, try await store?.readyForUpdate() != true {
-            throw BackendError(message: "Wait for imports and builds to finish, then quit again.")
+        guard backend.isRunning else { return }
+        guard let store else { throw BackendError(message: "Wait for Second Brain to finish starting.") }
+        try await store.withIdlePipeline {
+            guard !intake.isAdding, ProviderLoginSession.active == nil else {
+                throw BackendError(message: "Finish adding files or signing in, then try again.")
+            }
+            store.setWindowVisible(false)
+            try await backend.stopForUpdate()
         }
-        guard !intake.isAdding, ProviderLoginSession.active == nil else {
-            throw BackendError(message: "Finish adding files or signing in, then quit again.")
-        }
-        store?.setWindowVisible(false)
-        await backend.stopForUpdate()
     }
 
     func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {

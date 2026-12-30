@@ -16,8 +16,9 @@ from second_brain.apps.ingestion.services.triage.pipeline import (
 )
 from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
+from second_brain.django_config.errors import ConflictError
 from second_brain.django_config.paths import get_vault_paths
-from second_brain.django_config.vault_storage import atomic_write
+from second_brain.django_config.vault_storage import atomic_write, work_admission
 from second_brain.errors import SecondBrainError
 
 logger = logging.getLogger(__name__)
@@ -50,14 +51,26 @@ def clear_triage_status() -> None:
         logger.warning("Could not clear triage status: %s", exc)
 
 
-def _publish_status(stop: Event, status: TriageStatus) -> None:
+def _publish_status(stop: Event, status: TriageStatus) -> bool:
     try:
         # Don't recreate a stale file after the main thread starts shutdown cleanup.
         with _status_lock:
             if not stop.is_set():
                 atomic_write(_status_path(), status.model_dump_json())
+                return True
     except OSError as exc:
         logger.warning("Could not publish triage status: %s", exc)
+    return False
+
+
+def _start_chat(stop: Event, rel: str) -> bool:
+    """Make the chat visible to the updater before releasing admission for inference."""
+    try:
+        with work_admission():
+            status = TriageStatus(current_source=rel, started_at=timezone.now(), error=None)
+            return _publish_status(stop, status)
+    except ConflictError:
+        return False
 
 
 def read_triage_status() -> dict[str, str | None] | None:
@@ -109,10 +122,8 @@ def run_triage(stop: Event, wake: Event) -> None:
                         if not _model_ready():
                             delay = _MODEL_POLL_SECONDS
                             break
-                        status = TriageStatus(
-                            current_source=rel, started_at=timezone.now(), error=None
-                        )
-                        _publish_status(stop, status)
+                        if not _start_chat(stop, rel):
+                            break
                         if triage_source(config, rel, stop) is not None:
                             backoff = _INITIAL_BACKOFF
                 clear_triage_status()

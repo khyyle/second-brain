@@ -16,7 +16,7 @@ from second_brain.apps.library.services.source_files import checked_path, revers
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
 from second_brain.django_config.errors import ConflictError, NotFoundError, ServiceError
 from second_brain.django_config.paths import get_vault_paths
-from second_brain.django_config.vault_storage import vault_lock
+from second_brain.django_config.vault_storage import vault_lock, work_admission
 from second_brain.file_hashing import hash_file
 
 
@@ -59,10 +59,11 @@ def import_files(paths: list[str], source_type: str) -> list[Source]:
 
     manifest = Manifest()
     files = []
-    for path, lane in selected:
-        with vault_lock("imports"):
-            copy = stage_source_copy(path, lane, config, manifest, explicit=True)
-            files.append(Source.objects.get(pk=str(copy)))
+    with work_admission():
+        for path, lane in selected:
+            with vault_lock("imports"):
+                copy = stage_source_copy(path, lane, config, manifest, explicit=True)
+                files.append(Source.objects.get(pk=str(copy)))
     return files
 
 
@@ -70,7 +71,7 @@ def retry_import(file_path: str) -> Source:
     """Retry one failed input. Prefer a repaired original; otherwise keep the dropped bytes."""
     config = get_pipeline_config()
     manifest = Manifest()
-    with vault_lock("imports"):
+    with work_admission(), vault_lock("imports"):
         path = drop_path(file_path)
         row = Source.objects.exclude(status="removed").filter(pk=str(path)).first()
         if row is None:

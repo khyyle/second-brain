@@ -4,7 +4,7 @@ import fcntl
 import os
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 from second_brain.django_config.errors import ConflictError
@@ -12,7 +12,7 @@ from second_brain.django_config.paths import get_vault_paths
 
 
 @contextmanager
-def vault_lock(name: str, *, blocking: bool = True) -> Iterator[None]:
+def vault_lock(name: str, *, blocking: bool = True, shared: bool = False) -> Iterator[None]:
     """Hold a named advisory lock across processes; release it even after exceptions.
 
     Parameters
@@ -21,11 +21,13 @@ def vault_lock(name: str, *, blocking: bool = True) -> Iterator[None]:
         Trusted lock name. It forms part of the lock file path without validation.
     blocking: bool
         Wait for the owner, or raise ConflictError immediately if busy.
+    shared: bool
+        Allow concurrent shared holders. By default the lock is exclusive.
 
     Yields
     ------
     None
-        Exclusive ownership of the named vault lock until context exit.
+        Ownership of the named vault lock until context exit.
 
     Notes
     -----
@@ -36,7 +38,8 @@ def vault_lock(name: str, *, blocking: bool = True) -> Iterator[None]:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (directory / f"{name}.lock").open("a") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            fcntl.flock(handle, mode | (0 if blocking else fcntl.LOCK_NB))
         except BlockingIOError as exc:
             raise ConflictError(
                 f"Another operation is using {name}. Try again when it finishes."
@@ -45,6 +48,11 @@ def vault_lock(name: str, *, blocking: bool = True) -> Iterator[None]:
             yield
         finally:
             fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def work_admission() -> AbstractContextManager[None]:
+    """Hold until new work is visible to readiness. The updater holds this exclusively."""
+    return vault_lock("update", blocking=False, shared=True)
 
 
 def atomic_write(path: Path, content: str) -> None:

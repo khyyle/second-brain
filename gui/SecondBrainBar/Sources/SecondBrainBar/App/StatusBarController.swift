@@ -55,6 +55,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {
                 preparingUpdate = false
+                if panel?.isVisible == true { store?.setWindowVisible(true) }
                 sender.reply(toApplicationShouldTerminate: false)
                 let alert = NSAlert()
                 alert.messageText = "Second Brain can’t update yet"
