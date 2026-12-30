@@ -68,7 +68,7 @@ cd second-brain
 ./install.sh
 ```
 
-The installer builds and installs a standalone app in `/Applications`. The app downloads models as needed and stores them outside the app bundle.
+This will build and install a standalone app in `/Applications`.
 
 ## First run
 
