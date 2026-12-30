@@ -51,26 +51,14 @@ def clear_triage_status() -> None:
         logger.warning("Could not clear triage status: %s", exc)
 
 
-def _publish_status(stop: Event, status: TriageStatus) -> bool:
+def _publish_status(stop: Event, status: TriageStatus) -> None:
     try:
         # Don't recreate a stale file after the main thread starts shutdown cleanup.
         with _status_lock:
             if not stop.is_set():
                 atomic_write(_status_path(), status.model_dump_json())
-                return True
     except OSError as exc:
         logger.warning("Could not publish triage status: %s", exc)
-    return False
-
-
-def _start_chat(stop: Event, rel: str) -> bool:
-    """Make the chat visible to the updater before releasing admission for inference."""
-    try:
-        with work_admission():
-            status = TriageStatus(current_source=rel, started_at=timezone.now(), error=None)
-            return _publish_status(stop, status)
-    except ConflictError:
-        return False
 
 
 def read_triage_status() -> dict[str, str | None] | None:
@@ -122,10 +110,18 @@ def run_triage(stop: Event, wake: Event) -> None:
                         if not _model_ready():
                             delay = _MODEL_POLL_SECONDS
                             break
-                        if not _start_chat(stop, rel):
+                        # Triage has no durable job row. Keep the lock through inference
+                        # so a missing status file can’t make an active chat look idle.
+                        try:
+                            with work_admission():
+                                status = TriageStatus(
+                                    current_source=rel, started_at=timezone.now(), error=None
+                                )
+                                _publish_status(stop, status)
+                                if triage_source(config, rel, stop) is not None:
+                                    backoff = _INITIAL_BACKOFF
+                        except ConflictError:
                             break
-                        if triage_source(config, rel, stop) is not None:
-                            backoff = _INITIAL_BACKOFF
                 clear_triage_status()
             except Exception as exc:
                 # A failed pass must not kill the daemon and strand the remaining queue.

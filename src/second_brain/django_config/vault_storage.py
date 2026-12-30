@@ -51,7 +51,7 @@ def vault_lock(name: str, *, blocking: bool = True, shared: bool = False) -> Ite
 
 
 def work_admission() -> AbstractContextManager[None]:
-    """Hold until new work is visible to readiness. The updater holds this exclusively."""
+    """Prevent shutdown until work finishes or has a durable job or import record."""
     return vault_lock("update", blocking=False, shared=True)
 
 
