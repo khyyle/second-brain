@@ -1,5 +1,5 @@
 ## macOS release checks
-.PHONY: package-check release-sources
+.PHONY: package-check release-sources update-test
 
 package-check: ## Rebuild and test the app and Sparkle update ZIP
 	$(MAKE) package
@@ -8,6 +8,10 @@ package-check: ## Rebuild and test the app and Sparkle update ZIP
 
 release-sources: ## Fetch and verify sources after make package-check
 	build/macos/venv/bin/python -I packaging/macos/third_party_sources.py
+
+update-test: ## Rehearse an update from dist/ with a disposable vault
+	@test -x build/macos/venv/bin/python && test -d 'dist/Second Brain.app' || $(MAKE) package
+	build/macos/venv/bin/python -BEs packaging/macos/try_update.py
 
 ## Individual packaging steps
 .PHONY: package package-test update-zip
