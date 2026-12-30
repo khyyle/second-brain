@@ -80,11 +80,14 @@ def wait_for_quit(app: Path, token: str, process: subprocess.Popen[bytes]) -> No
         return True
 
     while True:
+        eof = False
         try:
             input("Once the trial has quit, press Return to clean up: ")
         except KeyboardInterrupt:
             print("\nQuit the trial from its menu before cleaning up.")
             continue
+        except EOFError:
+            eof = True
         if process.poll() is not None and not busy():
             time.sleep(2)  # Allow for the handoff to Launch Services.
             users = subprocess.run(
@@ -92,6 +95,8 @@ def wait_for_quit(app: Path, token: str, process: subprocess.Popen[bytes]) -> No
             )
             if users.returncode == 1 and not users.stdout and not busy():
                 return
+        if eof:
+            raise SystemExit(f"Trial may still be active. Kept files in {app.parent}")
         print("The trial is still active. Wait for it to finish before cleaning up.")
 
 
@@ -171,8 +176,10 @@ def main() -> None:
     cache = library / "Caches" / bundle_id
     if cache.exists():
         shutil.rmtree(cache)
-    if (library / "Preferences" / f"{bundle_id}.plist").is_file():
+    preferences = library / "Preferences" / f"{bundle_id}.plist"
+    if preferences.is_file():
         subprocess.run(["/usr/bin/defaults", "delete", bundle_id], check=True)
+        preferences.unlink(missing_ok=True)  # defaults can leave an empty plist.
 
 
 if __name__ == "__main__":
