@@ -1,5 +1,6 @@
-"""Read the checkout's release metadata for Mac builds and verify packaged copies."""
+"""Read the Mac version and build number from pyproject.toml and validate the finished app."""
 
+import base64
 import plistlib
 import re
 import tomllib
@@ -36,7 +37,7 @@ def bundle_versions(root: Path) -> dict[str, str]:
 
 
 def check_app_metadata(root: Path, app: Path) -> dict[str, Any]:
-    """Read the built plist and reject a stale app or mismatched bundled backend."""
+    """Check the built app's identity, backend version and Sparkle settings before release."""
     expected = bundle_versions(root)
     info: dict[str, Any] = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     if info.get("CFBundleIdentifier") != "com.secondbrain.menubar" or any(
@@ -47,4 +48,18 @@ def check_app_metadata(root: Path, app: Path) -> dict[str, Any]:
     metadata = app / f"Contents/Resources/second_brain-{version}.dist-info"
     if not (metadata / "METADATA").is_file() or Distribution.at(metadata).version != version:
         raise ValueError(f"Expected bundled second-brain {version}. Rebuild with make package.")
+    source = plistlib.loads((root / "gui/SecondBrainBar/Resources/Info.plist").read_bytes())
+    for key in ("SUFeedURL", "SUPublicEDKey"):
+        if info.get(key) != source[key]:
+            raise ValueError(f"Stale {key}. Rebuild with make package.")
+    for key in (
+        "SUVerifyUpdateBeforeExtraction",
+        "SURequireSignedFeed",
+        "SURequireFeedBundleIdentifier",
+    ):
+        if info.get(key) is not True:
+            raise ValueError(f"Sparkle requires {key}")
+    key = info["SUPublicEDKey"]
+    if key and len(base64.b64decode(key, validate=True)) != 32:
+        raise ValueError("Invalid Sparkle public key")
     return info

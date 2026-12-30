@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import SecondBrainBar
 
@@ -5,6 +6,40 @@ final class PipelineStoreTests: XCTestCase {
     /// A vault no backend has started for: any request fails before reaching the network.
     private var unstartedVault: AppConfig {
         AppConfig(vaultRoot: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+    }
+
+    @MainActor
+    func testUpdateHoldsOffNewWorkUntilShutdownAndReleasesOnFailure() async throws {
+        var ready = false
+        let harness = try APITestHarness { request in
+            XCTAssertEqual(request.url?.path, "/v1/update-readiness")
+            return (200, ["ready": ready, "reason": ready ? "" : "Import in progress."])
+        }
+        let locks = harness.config.vaultRoot.appending(path: ".backend/locks")
+        try FileManager.default.createDirectory(at: locks, withIntermediateDirectories: true)
+        let worker = open(locks.appending(path: "update.lock").path, O_RDWR | O_CREAT, 0o600)
+        XCTAssertGreaterThanOrEqual(worker, 0)
+        defer { close(worker) }
+        let store = PipelineStore(config: harness.config, api: harness.client)
+        do {
+            try await store.withIdlePipeline { XCTFail("Must not shut down during an import") }
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Import in progress.")
+        }
+        XCTAssertEqual(flock(worker, LOCK_SH | LOCK_NB), 0)
+        ready = true
+        do {
+            try await store.withIdlePipeline { XCTFail("Worker is starting work") }
+        } catch is BackendError {}
+        XCTAssertEqual(flock(worker, LOCK_UN), 0)
+        var stopped = false
+        try await store.withIdlePipeline {
+            XCTAssertEqual(flock(worker, LOCK_SH | LOCK_NB), -1)
+            XCTAssertEqual(errno, EWOULDBLOCK)
+            stopped = true
+        }
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(flock(worker, LOCK_SH | LOCK_NB), 0)
     }
 
     @MainActor

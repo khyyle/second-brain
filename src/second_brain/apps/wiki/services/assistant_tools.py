@@ -27,7 +27,7 @@ from second_brain.apps.wiki.tool_limits import (
     INDEX_PAGES_PER_DOMAIN,
     MAX_SOURCE_LENGTH_CHARS,
 )
-from second_brain.django_config.vault_storage import atomic_write, vault_lock
+from second_brain.django_config.vault_storage import atomic_write, vault_lock, work_admission
 
 
 def _more_note(shown: int, total: int, *, offset: int = 0, pageable: bool = True) -> str:
@@ -404,7 +404,7 @@ class WikiTools:
         # Read-only wiki tools also run in the compiler without Django initialized.
         from second_brain.apps.ingestion.services.source_manifest import Manifest
 
-        with vault_lock("imports"):
+        with work_admission(), vault_lock("imports"):
             path = checked_path(
                 self._raw.parent,
                 "drops",

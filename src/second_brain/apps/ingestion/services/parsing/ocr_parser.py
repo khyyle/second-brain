@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
-import fitz
 from markdown_it import MarkdownIt
 
 from second_brain.apps.ingestion.services.parsing import RENDER_DPI, lighton
@@ -18,6 +19,7 @@ from second_brain.apps.ingestion.services.parsing.parser_protocol import (
     ParseLane,
     ParseResult,
 )
+from second_brain.apps.ingestion.services.parsing.pdf_routing import open_pdf
 from second_brain.pipeline_config import OCRPrecision
 
 logger = logging.getLogger(__name__)
@@ -89,11 +91,18 @@ class LightOnParser(DocumentParser):
     @staticmethod
     def render_pdf_pages(file_path: Path) -> list[RenderedPage]:
         """Rasterize once, using the same PNG bytes for hashing and generation."""
-        with fitz.open(str(file_path)) as doc:
-            return [
-                RenderedPage(index, page.get_pixmap(dpi=RENDER_DPI).tobytes("png"))
-                for index, page in enumerate(doc, start=1)
-            ]
+        pages = []
+        with open_pdf(file_path) as doc:
+            doc.init_forms()
+            for number, page in enumerate(doc, start=1):
+                with (
+                    closing(page),
+                    closing(page.render(scale=RENDER_DPI / 72, draw_annots=True)) as bitmap,
+                ):
+                    png = BytesIO()
+                    bitmap.to_pil().convert("RGB").save(png, format="PNG")
+                    pages.append(RenderedPage(number, png.getvalue()))
+        return pages
 
     def parse_pages(self, pages: list[RenderedPage]) -> list[str]:
         """Transcribe an ordered batch, returning one Markdown string per page.

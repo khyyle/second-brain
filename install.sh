@@ -20,5 +20,5 @@ stage=$(mktemp -d "$directory/.second-brain-install.XXXXXXXX")
 make package
 make package-test
 ditto "dist/$name" "$stage/$name"
-./packaging/macos/publish.sh "$stage/$name" "$directory"
+./packaging/macos/install_bundle.sh "$stage/$name" "$directory"
 printf 'Installed %s/%s.\n' "$directory" "$name"

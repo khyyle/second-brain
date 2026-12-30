@@ -25,6 +25,11 @@ def managed_imports() -> QuerySet[Source]:
     return Source.objects.filter(file_path__startswith=f"{get_vault_paths().drops_dir}/")
 
 
+def has_active_imports() -> bool:
+    """Return whether the vault has any queued or in-progress file imports."""
+    return managed_imports().filter(status__in=["pending", "processing"]).exists()
+
+
 def raw_output_exists(raw_dir: Path, raw_output: str | None) -> bool:
     """Check for a parsed output, including sources held in the skipped folder.
 

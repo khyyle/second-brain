@@ -16,8 +16,9 @@ from second_brain.apps.ingestion.services.triage.pipeline import (
 )
 from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
+from second_brain.django_config.errors import ConflictError
 from second_brain.django_config.paths import get_vault_paths
-from second_brain.django_config.vault_storage import atomic_write
+from second_brain.django_config.vault_storage import atomic_write, work_admission
 from second_brain.errors import SecondBrainError
 
 logger = logging.getLogger(__name__)
@@ -109,12 +110,18 @@ def run_triage(stop: Event, wake: Event) -> None:
                         if not _model_ready():
                             delay = _MODEL_POLL_SECONDS
                             break
-                        status = TriageStatus(
-                            current_source=rel, started_at=timezone.now(), error=None
-                        )
-                        _publish_status(stop, status)
-                        if triage_source(config, rel, stop) is not None:
-                            backoff = _INITIAL_BACKOFF
+                        # Triage has no durable job row. Keep the lock through inference
+                        # so a missing status file can’t make an active chat look idle.
+                        try:
+                            with work_admission():
+                                status = TriageStatus(
+                                    current_source=rel, started_at=timezone.now(), error=None
+                                )
+                                _publish_status(stop, status)
+                                if triage_source(config, rel, stop) is not None:
+                                    backoff = _INITIAL_BACKOFF
+                        except ConflictError:
+                            break
                 clear_triage_status()
             except Exception as exc:
                 # A failed pass must not kill the daemon and strand the remaining queue.

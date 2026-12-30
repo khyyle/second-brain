@@ -1,5 +1,3 @@
-"""The Mac app, its Python payload and the selected release must agree."""
-
 import plistlib
 from pathlib import Path
 

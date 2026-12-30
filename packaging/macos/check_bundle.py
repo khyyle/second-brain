@@ -1,7 +1,6 @@
-"""Exercise a moved app through its public interfaces, offline, in a disposable home."""
-
 import argparse
 import asyncio
+import ctypes
 import json
 import os
 import signal
@@ -12,7 +11,7 @@ import time
 from pathlib import Path
 
 import httpx
-import pymupdf
+import pypdfium2 as pdfium
 from huggingface_hub.constants import HF_HUB_CACHE
 from macholib.mach_o import CPU_TYPE_NAMES, LC_BUILD_VERSION, LC_RPATH, LC_VERSION_MIN_MACOSX
 from macholib.MachO import MachO
@@ -20,14 +19,81 @@ from macholib.util import iter_platform_files
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from second_brain.apps.ingestion.tests.test_parsing.pdf_samples import (
+    add_scanned_page,
+    add_typed_page,
+)
 from second_brain.macos_release import check_app_metadata
 
 
+def check_redistribution(app: Path) -> None:
+    """Check the app's license notices, bundled source files and linked FFmpeg libraries."""
+    resources = app / "Contents/Resources"
+    licenses = resources / "licenses"
+    for name in ("second-brain/LICENSE", "git/COPYING", "node.LICENSE"):
+        assert (licenses / name).stat().st_size, name
+    sparkle = Path("gui/SecondBrainBar/.build/artifacts/secondbrainbar/Sparkle/LICENSE")
+    assert sparkle.stat().st_size
+    assert (licenses / "Sparkle.txt").read_bytes() == sparkle.read_bytes()
+    supplements = Path(__file__).with_name("notices")
+    for name in (
+        "NODE-SUPPLEMENT.txt",
+        "native/Components.txt",
+        "native/Git.txt",
+        "native/Rust.txt",
+        "docling-parse/adobe-core14-readme.txt",
+        "docling-parse/ams-OFL.txt",
+        "docling-parse/Adobe-glyphs.txt",
+        "docling-parse/pdfbox-notice-2.txt",
+        "docling-parse/silkscreen-OFL.txt",
+    ):
+        expected = (supplements / name).read_bytes()
+        assert expected and (licenses / name).read_bytes() == expected, name
+    notices = (licenses / "Python.txt").read_text()
+    assert "BUILD_LICENSES/pdfium.txt" in notices and "pymupdf==" not in notices
+    frameworks = app / "Contents/Frameworks"
+    assert (frameworks / "pypdfium2_raw/libpdfium.dylib").is_file()
+    assert not (frameworks / "pymupdf").exists()
+    for name in ("tqdm/__init__.py", "certifi/core.py"):
+        assert (resources / name).stat().st_size, name
+    for name in ("direct_url.json", "uv_cache.json"):
+        assert not any(resources.glob(f"*.dist-info/{name}")), name
+    for name in ("lxml/isoschematron", "sklearn/datasets/images"):
+        assert not (resources / name).exists(), name
+
+    # OpenCV's package metadata doesn't describe the license of its linked codecs.
+    # Each FFmpeg library exports its own license string, e.g. avcodec_license().
+    expected = {"avcodec", "avdevice", "avfilter", "avformat", "avutil", "swresample", "swscale"}
+    found = set()
+    for path in (app / "Contents/Frameworks").rglob("lib*.dylib"):
+        name = path.name.partition(".")[0].removeprefix("lib")
+        assert name not in {"x264", "x265", "postproc", "vidstab", "rubberband"}, path
+        if path.is_symlink() or name not in expected:
+            continue
+        license_fn = getattr(ctypes.CDLL(str(path)), f"{name}_license")
+        license_fn.restype = ctypes.c_char_p
+        license_name = license_fn()
+        assert license_name == b"LGPL version 2.1 or later", (path, license_name)
+        found.add(name)
+    assert found == expected, f"Review changed FFmpeg libraries: {found ^ expected}"
+
+
 def check_bundle(app: Path) -> None:
-    """Reject escaping links, build-machine dependencies and incompatible native code."""
+    """Inspect the relocated app's executables, library paths and minimum macOS versions."""
     info = check_app_metadata(Path.cwd(), app)
     assert info["CFBundleExecutable"] == "SecondBrainBar" and info["LSUIElement"]
-    assert os.access(app / "Contents/MacOS/SecondBrainBar", os.X_OK)
+    gui = app / "Contents/MacOS/SecondBrainBar"
+    assert os.access(gui, os.X_OK)
+    assert b"@rpath/Sparkle.framework/" in subprocess.check_output(["otool", "-L", gui])
+    sparkle = app / "Contents/Frameworks/Sparkle.framework/Versions/Current"
+    for name in (
+        "Sparkle",
+        "Autoupdate",
+        "Updater.app/Contents/MacOS/Updater",
+        "XPCServices/Installer.xpc/Contents/MacOS/Installer",
+        "XPCServices/Downloader.xpc/Contents/MacOS/Downloader",
+    ):
+        assert (sparkle / name).is_file() and os.access(sparkle / name, os.X_OK), name
     major, minor = map(int, info["LSMinimumSystemVersion"].split("."))
     # Mach-O encodes the deployment target as 16 bits for major, 8 each for minor/patch.
     target = (major << 16) | (minor << 8)
@@ -52,7 +118,7 @@ def check_bundle(app: Path) -> None:
 
 
 async def check_mcp(home: Path, cli: Path, env: dict[str, str]) -> None:
-    """Run the actual command written to the temporary desktop client's config."""
+    """Launch the MCP server from Cursor's generated configuration and list wiki domains."""
     config = json.loads((home / ".cursor/mcp.json").read_text())
     entry = config["mcpServers"]["second-brain"]
     assert entry["command"] == str(cli), entry
@@ -65,7 +131,7 @@ async def check_mcp(home: Path, cli: Path, env: dict[str, str]) -> None:
 
 
 def check_history(client: httpx.Client, vault: Path) -> None:
-    """Exercise the app's private Git, not a test-side Git installation."""
+    """Rename a wiki domain twice and undo the second rename with the app's bundled Git."""
     page = vault / "wiki/concepts/notebook.md"
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text("---\ntitle: Notebook\ntype: concept\ndomains: [math]\n---\n\nA note.\n")
@@ -78,21 +144,22 @@ def check_history(client: httpx.Client, vault: Path) -> None:
 
 
 def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
-    """Import a note, optionally adding real layout and image-only PDF work."""
+    """Import a note and run the optional PDF checks when --models is set."""
     note = home / "Example.md"
     note.write_text("# Example\nA standalone note.\n")
     paths = [str(note)]
     if models:
-        with pymupdf.open() as pdf:
-            page = pdf.new_page(width=400, height=300)
-            page.insert_text((30, 90), "The instrument recorded a signal.", fontsize=16)
-            image = page.get_pixmap(dpi=200).tobytes("png")
+        sentence = "The instrument recorded a signal."
+        with pdfium.PdfDocument.new() as pdf:
+            add_typed_page(pdf, sentence)
             pdf.save(home / "Paper.pdf")
-        with pymupdf.open() as scan:
-            page = scan.new_page(width=400, height=300)
-            page.insert_image(page.rect, stream=image)
+        with pdfium.PdfDocument.new() as scan, pdfium.PdfDocument.new() as mixed:
+            add_scanned_page(scan, sentence)
             scan.save(home / "Scan.pdf")
-        paths.extend(str(home / name) for name in ("Paper.pdf", "Scan.pdf"))
+            add_typed_page(mixed, "Calibration preceded the experiment.")
+            mixed.import_pages(scan)
+            mixed.save(home / "Mixed.pdf")
+        paths.extend(str(home / name) for name in ("Paper.pdf", "Scan.pdf", "Mixed.pdf"))
     client.post("/imports", json={"paths": paths}).raise_for_status()
     deadline = time.monotonic() + (180 if models else 45)
     while True:
@@ -109,13 +176,18 @@ def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
         for name, lane in [("Paper", "docling"), ("Scan", "ocr")]:
             assert json.loads((raw / f"{name}.json").read_text())["parse_lane"] == lane
             assert "instrument recorded" in (raw / f"{name}.md").read_text(), name
+        mixed = json.loads((raw / "Mixed.json").read_text())
+        assert mixed["parse_lane"] == "hybrid"
+        assert [route["lane"] for route in mixed["page_routes"]] == ["docling", "ocr"]
+        first, second = (raw / "Mixed.md").read_text().split("\n\n---\n\n")
+        assert "Calibration preceded" in first and "instrument recorded" in second
         workers = client.get("/inference/status").raise_for_status().json()["worker_statuses"]
         for role in ("generation", "embedding"):
             assert workers[role]["phase"] == "ready", workers
 
 
 def exercise(app: Path, home: Path, models: bool) -> None:
-    """Launch the same server command as Swift, then verify clean shutdown."""
+    """Start the bundled backend in a temporary vault and exercise its API, CLI and MCP server."""
     cli = app / "Contents/MacOS/second-brain"
     vault = home / "Test Vault"
     (home / "Applications/Cursor.app").mkdir(parents=True)
@@ -176,8 +248,7 @@ def exercise(app: Path, home: Path, models: bool) -> None:
         try:
             server.wait(timeout=25)
         finally:
-            # This process group belongs only to the relocated backend. Clean up
-            # leaks even on failure, but don't count a forced shutdown as a pass.
+            # Any workers left in the backend's process group need cleanup and fail the test.
             try:
                 os.killpg(server.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -190,7 +261,9 @@ def exercise(app: Path, home: Path, models: bool) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Copy the macOS app to a temporary home and test it offline."
+    )
     parser.add_argument(
         "--models",
         action="store_true",
@@ -202,6 +275,7 @@ def main() -> None:
         app = home / "Moved App.app"
         subprocess.run(["ditto", "dist/Second Brain.app", app], check=True)
         check_bundle(app)
+        check_redistribution(app)
         exercise(app, home, args.models)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         print("Relocation, API, CLI, Pi, MCP, ingestion, Git rollback and signature passed.")

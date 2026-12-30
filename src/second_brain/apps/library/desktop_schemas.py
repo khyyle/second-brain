@@ -1,4 +1,4 @@
-"""One desktop read model, shared by the JSON endpoint and SSE snapshots."""
+"""Desktop readiness and the shared JSON and SSE snapshot schema."""
 
 from ninja import Schema
 
@@ -7,6 +7,11 @@ from second_brain.apps.inference.schemas import InferenceStatusOut
 from second_brain.apps.ingestion.schemas import ImportFile
 from second_brain.apps.ingestion.services.triage.worker import TriageStatus
 from second_brain.apps.library.schemas import LibraryState, TriageOut
+
+
+class UpdateReadiness(Schema):
+    ready: bool
+    reason: str
 
 
 class DesktopState(Schema):

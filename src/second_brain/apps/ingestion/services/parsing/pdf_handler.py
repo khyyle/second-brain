@@ -29,7 +29,7 @@ from second_brain.apps.ingestion.services.parsing.parser_protocol import (
     ParseLane,
     ParseResult,
 )
-from second_brain.apps.ingestion.services.parsing.pdf_routing import classify_pdf_pages
+from second_brain.apps.ingestion.services.parsing.pdf_routing import inspect_pdf_pages
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.errors import SecondBrainError
 from second_brain.pipeline_config import OCRPrecision, PipelineConfig
@@ -249,41 +249,6 @@ def _empty_result(file_path: Path) -> ParseResult:
     )
 
 
-def _docling_pages_markdown(result: ParseResult) -> dict[int, str]:
-    """Group a Docling result's blocks into per-page markdown.
-
-    Used only for hybrid documents, where typed pages come from Docling
-    and handwritten pages from OCR and the two are merged in page
-    order. Reconstructs light markdown (headings, list items) from the
-    block stream; pure-Docling documents still use Docling's richer
-    whole-document ``export_to_markdown`` instead.
-
-    Parameters
-    ----------
-    result: ParseResult
-        A Docling parse result whose blocks carry ``page_number``.
-
-    Returns
-    -------
-    dict[int, str]
-        Map of 1-indexed page number to assembled markdown.
-    """
-    pages: dict[int, list[str]] = {}
-    ordered = sorted(result.blocks, key=lambda b: (b.page_number, b.reading_order))
-    for b in ordered:
-        text = (b.content or "").strip()
-        if not text:
-            continue
-        if b.block_type == "heading":
-            line = f"## {text}"
-        elif b.block_type == "list":
-            line = f"- {text}"
-        else:
-            line = text
-        pages.setdefault(b.page_number, []).append(line)
-    return {p: "\n\n".join(lines) for p, lines in pages.items()}
-
-
 async def _parse_routed(
     file_path: Path,
     page_lanes: list[ParseLane],
@@ -360,7 +325,8 @@ async def _parse_hybrid(
 
     rendered = _render_pdf_pages(file_path)
 
-    docling_md = _docling_pages_markdown(await _get_docling().parse(str(file_path)))
+    typed_pages = [i for i, lane in enumerate(page_lanes, 1) if lane == ParseLane.DOCLING]
+    docling_md = _get_docling().parse_pages(str(file_path), typed_pages)
 
     ocr_indices = [i for i, lane in enumerate(page_lanes) if lane == ParseLane.OCR]
     ocr_pages = [rendered[i] for i in ocr_indices]
@@ -376,7 +342,7 @@ async def _parse_hybrid(
         if lane == ParseLane.OCR:
             page_md = ocr_by_index[i]
         else:
-            page_md = docling_md.get(page_number, "")
+            page_md = docling_md[page_number]
         md_parts.append(page_md)
         blocks.append(
             ParseBlock(
@@ -457,9 +423,17 @@ async def process_pdf(
         else:
             check_parser_available(ParseLane.OCR)
             result, cache_stats = await _parse_handwritten_with_cache(file_path, manifest, config)
+        # An override skips inspection, so there are no measured counts to report.
+        result.metadata["page_routes"] = [
+            {"page_number": n, "lane": forced_lane.value, "reason": "forced"}
+            for n in range(1, result.metadata["pages"] + 1)
+        ]
     else:
-        page_lanes = classify_pdf_pages(file_path)
-        result, cache_stats = await _parse_routed(file_path, page_lanes, manifest, config)
+        routes = inspect_pdf_pages(file_path)
+        result, cache_stats = await _parse_routed(
+            file_path, [r.lane for r in routes], manifest, config
+        )
+        result.metadata["page_routes"] = [r.metadata(n) for n, r in enumerate(routes, 1)]
 
     content_hash = _hash_text(result.markdown)
     prior_hash = (

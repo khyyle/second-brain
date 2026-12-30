@@ -4,8 +4,21 @@ from pathlib import Path
 
 from second_brain.apps.ingestion.services.source_watching import SourceWatcher
 from second_brain.apps.library.models import Source
+from second_brain.django_config.vault_storage import vault_lock
 from second_brain.file_hashing import hash_file
 from second_brain.pipeline_config import PipelineConfig, SourceConfig
+
+
+def test_update_defers_stable_files_until_the_next_scan(watched_config: PipelineConfig) -> None:
+    watcher = SourceWatcher()
+    (watched_config.sources["research"].path / "original.md").write_text("watched")
+    (watched_config.drops_dir / "documents/drop.md").write_text("direct")
+    watcher.scan(watched_config)
+    with vault_lock("update", blocking=False):
+        watcher.scan(watched_config)
+        assert not Source.objects.exists()
+    watcher.scan(watched_config)
+    assert Source.objects.filter(status="pending").count() == 2
 
 
 def test_discover_changed_drops_without_retrying_unchanged_failures(config, manifest):

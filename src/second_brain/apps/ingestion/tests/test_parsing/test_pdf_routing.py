@@ -15,6 +15,7 @@ from second_brain.apps.ingestion.services.parsing.parser_protocol import (
     ParseResult,
 )
 from second_brain.apps.ingestion.services.parsing.pdf_handler import process_pdf_sync
+from second_brain.apps.ingestion.services.parsing.pdf_routing import PageRoute
 from second_brain.apps.ingestion.services.source_manifest import Manifest
 from second_brain.pipeline_config import PipelineConfig
 
@@ -40,6 +41,9 @@ class FakeDocling:
     def __init__(self, typed_pages: list[int]) -> None:
         self._typed_pages = typed_pages
         self.parse_calls = 0
+
+    def parse_pages(self, _file_path: str, page_numbers: list[int]) -> dict[int, str]:
+        return {n: f"DOCLING-p{n}" for n in page_numbers if n in self._typed_pages}
 
     async def parse(self, _file_path: str) -> ParseResult:
         self.parse_calls += 1
@@ -77,7 +81,8 @@ def _install_routing_fakes(
     if docling is not None:
         monkeypatch.setattr(pdf_handler, "_get_docling", lambda: docling)
     if lanes is not None:
-        monkeypatch.setattr(pdf_handler, "classify_pdf_pages", lambda _p: lanes)
+        routes = [PageRoute(lane, "fixture", 0, 0, 0) for lane in lanes]
+        monkeypatch.setattr(pdf_handler, "inspect_pdf_pages", lambda _p: routes)
     monkeypatch.setattr(pdf_handler, "check_parser_available", lambda _lane: None)
 
 

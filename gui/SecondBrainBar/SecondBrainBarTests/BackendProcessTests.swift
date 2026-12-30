@@ -5,6 +5,81 @@ import XCTest
 
 @MainActor
 final class BackendProcessTests: XCTestCase {
+    func testUpdateWaitsForAnotherClientUsingTheBundledExecutable() async throws {
+        let launcher = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data().write(to: launcher)
+        defer { try? FileManager.default.removeItem(at: launcher) }
+        let backend = BackendProcess(launcher: launcher)
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        client.arguments = ["20"]
+        let handle = try FileHandle(forReadingFrom: launcher)
+        client.standardInput = handle // Keep the file open in a separate process.
+        try client.run()
+        defer { if client.isRunning { client.terminate() } }
+        try handle.close()
+        let busy = try await backend.canReplaceBundle()
+        XCTAssertFalse(busy)
+        XCTAssertTrue(client.isRunning)
+        client.terminate()
+        client.waitUntilExit()
+        let idle = try await backend.canReplaceBundle()
+        XCTAssertTrue(idle)
+    }
+
+    func testUpdateTimeoutKeepsTheChildForRetry() async throws {
+        let (backend, pid) = try await startBackend(ignoringFirstTermination: true)
+        defer { backend.stop() }
+        let start = ContinuousClock.now
+        do {
+            try await backend.stopForUpdate(timeout: 0.15)
+            XCTFail("An update must not proceed with a live backend.")
+        } catch let error as BackendError {
+            XCTAssertTrue(error.message.contains("quit again"), error.message)
+        }
+        let elapsed = start.duration(to: .now)
+        XCTAssertGreaterThanOrEqual(elapsed, .milliseconds(150))
+        XCTAssertLessThan(elapsed, .seconds(2))
+        XCTAssertTrue(backend.isRunning)
+        XCTAssertEqual(kill(pid, 0), 0)
+
+        try await backend.stopForUpdate(timeout: 2)
+        XCTAssertFalse(backend.isRunning)
+        XCTAssertEqual(kill(pid, 0), -1)
+    }
+
+    func testUpdateWaitsForNormalBackendExit() async throws {
+        let (backend, pid) = try await startBackend()
+        defer { backend.stop() }
+        try await backend.stopForUpdate(timeout: 2)
+        XCTAssertFalse(backend.isRunning)
+        XCTAssertEqual(kill(pid, 0), -1)
+    }
+
+    private func startBackend(ignoringFirstTermination: Bool = false) async throws -> (BackendProcess, pid_t) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let pidFile = directory.appending(path: "child.pid")
+        let harness = try APITestHarness { _ in
+            (FileManager.default.fileExists(atPath: pidFile.path) ? 200 : 503, [:])
+        }
+        let launcher = directory.appending(path: "backend.sh")
+        let onTermination = ignoringFirstTermination ? "trap - TERM" : "/bin/sleep 0.1; exit 0"
+        try """
+        #!/bin/sh
+        trap '\(onTermination)' TERM
+        echo $$ > child.pid
+        for _ in 1 2 3 4 5; do /bin/sleep 1; done
+        """.write(to: launcher, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
+        let backend = BackendProcess(launcher: launcher)
+        try await backend.connectOrStart(client: harness.client)
+        let pid = try XCTUnwrap(pid_t(try String(contentsOf: pidFile, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        return (backend, pid)
+    }
+
     func testMissingBackendSaysHowToReinstallIt() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
