@@ -217,7 +217,9 @@ struct SettingsView: View {
                         controller.checkForUpdates(nil)
                     }
                 } else {
-                    UpdateAction {
+                    let restarting = updates.phase == .restarting
+                    TextAction(title: restarting ? "Restarting…" : UpdateAction.title,
+                               icon: UpdateAction.icon, restTint: Theme.Colors.success, enabled: !restarting) {
                         if hasUnsavedChanges { confirmingRestart = true }
                         else { updates.restart() }
                     }

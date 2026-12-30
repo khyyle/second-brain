@@ -2,7 +2,6 @@ import SwiftUI
 
 struct FooterStatus: View {
     @EnvironmentObject private var store: PipelineStore
-    @EnvironmentObject private var updates: UpdateController
 
     var body: some View {
         Group {
@@ -25,8 +24,6 @@ struct FooterStatus: View {
                         }
                     }
                 }
-            } else if updates.showsRestart {
-                UpdateAction(restart: updates.restart)
             } else if store.hasState {
                 Text("\(store.stagedForBuild.count) staged · \(store.builtCount) built")
                     .foregroundStyle(Theme.Colors.textTertiary)

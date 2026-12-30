@@ -2,22 +2,23 @@ import SwiftUI
 
 struct UpdateAction: View {
     @EnvironmentObject private var updates: UpdateController
-    let restart: () -> Void
+    @EnvironmentObject private var store: PipelineStore
+
+    static let title = "Restart to update"
+    static let icon = "arrow.down.circle.fill"
 
     var body: some View {
-        if updates.phase == .restarting {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text("Restarting…").font(Theme.Font.meta(10.5))
+        if store.buildStatus == nil && updates.showsRestart {
+            Group {
+                if updates.phase == .restarting {
+                    ProgressView().controlSize(.mini)
+                        .accessibilityLabel("Restarting")
+                } else {
+                    IconAction(systemName: Self.icon, help: Self.title,
+                               restTint: Theme.Colors.success, action: updates.restart)
+                }
             }
-            .frame(minHeight: 32)
-            .accessibilityElement(children: .combine)
-        } else {
-            Button(action: restart) {
-                Label("Update and Restart", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(PillButton(.confirm, minHitHeight: 32))
-            .help("Install the downloaded update and reopen Second Brain")
+            .frame(width: 24)
         }
     }
 }

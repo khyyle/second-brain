@@ -163,7 +163,7 @@ def main() -> None:
             shutil.rmtree(root)
             raise
         # After launch, never delete the bundle on an interrupted or failed wait.
-        print("Wait for Update and Restart in the trial’s footer, then click it.")
+        print("Click the down arrow next to Reveal when it appears to restart and update.")
         print("After restart, right-click the three-node menu icon → Quit Second Brain Trial.")
         wait_for_quit(live, token, process)
         server.shutdown()
