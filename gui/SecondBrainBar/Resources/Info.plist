@@ -24,9 +24,8 @@
     <true/>
     <key>SUFeedURL</key>
     <string>https://github.com/khyyle/second-brain/releases/latest/download/appcast.xml</string>
-    <!-- Pin the public key from Sparkle's generate_keys before the first updatable build. -->
     <key>SUPublicEDKey</key>
-    <string></string>
+    <string>w38O7RMfOWcuswMc+tEgJ2IVhhhNQfR6OcderTdMg+M=</string>
     <key>SUVerifyUpdateBeforeExtraction</key>
     <true/>
     <key>SURequireSignedFeed</key>
