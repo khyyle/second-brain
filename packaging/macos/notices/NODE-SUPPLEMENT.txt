@@ -8,8 +8,8 @@ keyring native addon; packaging changes include signing both binaries and
 adjusting the addon's dynamic-library ID.
 
 ============================================================================
-Pi 1.11.0: @earendil-works/pi-ai, pi-schema and pi-telemetry
-Source: https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/LICENSE
+Pi: @earendil-works/pi-ai, pi-schema and pi-telemetry
+Source: https://github.com/earendil-works/pi
 
 MIT License
 
