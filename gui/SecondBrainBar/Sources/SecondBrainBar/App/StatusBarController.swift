@@ -10,6 +10,8 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var store: PipelineStore?
     private lazy var intake = DropIntake(config: config)
     private let backend = BackendProcess()
+    private let updates = UpdateController()
+    private var preparingUpdate = false
     private var backendStartup: Task<Void, Error>?
     private var quitDeadline: DispatchWorkItem?
 
@@ -28,7 +30,10 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
         installMainMenu()
 
         // The panel opens before this settles. Its store waits here, then loads or reports why not.
-        backendStartup = Task { try await backend.connectOrStart(config: config) }
+        backendStartup = Task {
+            try await backend.connectOrStart(config: config)
+            if backend.isRunning { updates.start() }
+        }
 
         // Opening the app surfaces the window straight away; the status item
         // is the way back to it after that. Deferred briefly so the status
@@ -39,7 +44,25 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        prepareToQuit { sender.reply(toApplicationShouldTerminate: true) }
+        guard updates.requiresSafeQuit else {
+            return prepareToQuit { sender.reply(toApplicationShouldTerminate: true) }
+        }
+        guard !preparingUpdate else { return .terminateLater }
+        preparingUpdate = true
+        Task {
+            do {
+                try await updates.prepareForInstallation(backend: backend, store: store, intake: intake)
+                sender.reply(toApplicationShouldTerminate: true)
+            } catch {
+                preparingUpdate = false
+                sender.reply(toApplicationShouldTerminate: false)
+                let alert = NSAlert()
+                alert.messageText = "Second Brain can’t update yet"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+        return .terminateLater
     }
 
     func prepareToQuit(timeout: TimeInterval = 20, reply: @escaping () -> Void) -> NSApplication.TerminateReply {
@@ -131,6 +154,10 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
     private func showStatusMenu() {
         let menu = NSMenu()
         menu.addItem(addFilesItem())
+        if let controller = updates.sparkle {
+            menu.addItem(withTitle: "Check for Updates…", action: #selector(controller.checkForUpdates(_:)),
+                         keyEquivalent: "").target = controller
+        }
         menu.addItem(.separator())
         menu.addItem(
             withTitle: "Quit Second Brain",
@@ -205,6 +232,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
             rootView: ContentView(config: config)
                 .environmentObject(store)
                 .environmentObject(intake)
+                .environmentObject(updates)
                 .environmentObject(ListExpansion())
         )
         hosting.sizingOptions = []

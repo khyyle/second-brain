@@ -8,6 +8,33 @@ final class PipelineStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testUpdateChecksCurrentWorkEvenWithThePanelHidden() async throws {
+        var snapshot = APIFixtures.desktop()
+        let harness = try APITestHarness { request in
+            XCTAssertEqual(request.url?.path, "/v1/desktop-state")
+            return (200, snapshot)
+        }
+        let store = PipelineStore(config: harness.config, api: harness.client)
+        await store.refreshNow()
+        for status in ["queued", "running"] {
+            snapshot = APIFixtures.desktop(jobs: [["job": APIFixtures.job(status: status), "progress": [:]]])
+            let ready = try await store.readyForUpdate()
+            XCTAssertFalse(ready)
+        }
+        snapshot = APIFixtures.desktop()
+        snapshot["imports"] = [APIFixtures.importFile(status: "processing")]
+        let importing = try await store.readyForUpdate()
+        XCTAssertFalse(importing)
+        snapshot["imports"] = [APIFixtures.importFile(status: "complete")]
+        snapshot["triage_status"] = ["current_source": "a.md"]
+        let triaging = try await store.readyForUpdate()
+        XCTAssertFalse(triaging)
+        snapshot["triage_status"] = nil
+        let idle = try await store.readyForUpdate()
+        XCTAssertTrue(idle)
+    }
+
+    @MainActor
     func testPanelLoadsQuietlyWhileItsBackendStartsThenReportsAFailedLoad() async throws {
         let (startupFinished, finishStartup) = AsyncStream<Void>.makeStream()
         let startup = Task<Void, Error> { for await _ in startupFinished { return } }

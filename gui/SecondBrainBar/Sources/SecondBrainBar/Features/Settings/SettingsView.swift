@@ -5,6 +5,11 @@ import AppKit
 struct SettingsView: View {
     let onClose: () -> Void
     @EnvironmentObject private var store: PipelineStore
+    @EnvironmentObject private var updates: UpdateController
+    // Sparkle treats a saved preference as an answer to its consent prompt.
+    // Leave each value nil until the user changes that switch.
+    @State private var checkAutomatically: Bool?
+    @State private var installAutomatically: Bool?
 
     @State private var catalog: ApplicationCatalog?
     @State private var provider = ""
@@ -176,6 +181,31 @@ struct SettingsView: View {
         SettingsGroup(title: "Automation") {
             watchedFolders
         }
+
+        if let controller = updates.sparkle {
+            let updater = controller.updater
+            let checking = checkAutomatically ?? updater.automaticallyChecksForUpdates
+            SettingsGroup(title: "Updates") {
+                SettingsRow("Check automatically") {
+                    Toggle("Check automatically", isOn: Binding(
+                        get: { checking }, set: { checkAutomatically = $0 }
+                    ))
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.Colors.accent)
+                }
+                if checking {
+                    SettingsRow("Download and install on quit") {
+                        Toggle("Download and install on quit", isOn: Binding(
+                            get: { installAutomatically ?? updater.automaticallyDownloadsUpdates },
+                            set: { installAutomatically = $0 }
+                        ))
+                            .labelsHidden().toggleStyle(.switch).tint(Theme.Colors.accent)
+                    }
+                }
+                TextAction(title: "Check for Updates…", icon: "arrow.clockwise", restTint: Theme.Colors.accent) {
+                    controller.checkForUpdates(nil)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -291,6 +321,12 @@ struct SettingsView: View {
                     "compilation": ["provider": provider, "max_cost_per_build_usd": Double(text) ?? 0],
                     "triage": ["enabled": triageEnabled, "profile": triageProfile], "sources": sources
                 ])
+                if let updater = updates.sparkle?.updater {
+                    if let checkAutomatically { updater.automaticallyChecksForUpdates = checkAutomatically }
+                    if let installAutomatically, updater.automaticallyChecksForUpdates {
+                        updater.automaticallyDownloadsUpdates = installAutomatically
+                    }
+                }
                 await store.refreshNow() // The Build tab reads the provider from the snapshot.
                 onClose()
             } catch { errorMessage = error.localizedDescription }

@@ -126,6 +126,14 @@ final class PipelineStore: ObservableObject {
     func dismissTriageError() { dismissedTriageError = triageStatus?.error }
     func isRemoving(_ path: String) -> Bool { removingSources.contains(path) }
 
+    /// Ask the backend about active work because the panel stops receiving updates while hidden.
+    func readyForUpdate() async throws -> Bool {
+        let snapshot: DesktopSnapshot = try await api.request("/desktop-state", timeout: 5)
+        return !startingBuild && removingSources.isEmpty && !snapshot.jobs.contains { $0.job.isActive }
+            && !snapshot.imports.contains { $0.status == "pending" || $0.status == "processing" }
+            && snapshot.triage_status?.current_source == nil
+    }
+
     func refreshNow() async {
         guard !refreshing else { return }
         refreshing = true

@@ -48,7 +48,7 @@ backend-test: ## Run backend app and HTTP tests
 	uv run pytest src/second_brain/apps src/second_brain/django_config/tests
 
 gui-test: ## Run Swift tests (requires Xcode)
-	DEVELOPER_DIR="$${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" swift test --package-path gui/SecondBrainBar
+	DEVELOPER_DIR="$${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" swift test --disable-keychain --disable-netrc --package-path gui/SecondBrainBar
 
 gui-smoke: ## Test the GUI and backend together in a temporary vault
 	uv run pytest src/second_brain/django_config/tests/test_gui_http.py --run-gui-http -q

@@ -5,6 +5,28 @@ import XCTest
 
 @MainActor
 final class BackendProcessTests: XCTestCase {
+    func testUpdateWaitsForAnotherClientUsingTheBundledExecutable() async throws {
+        let launcher = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data().write(to: launcher)
+        defer { try? FileManager.default.removeItem(at: launcher) }
+        let backend = BackendProcess(launcher: launcher)
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        client.arguments = ["20"]
+        let handle = try FileHandle(forReadingFrom: launcher)
+        client.standardInput = handle // Keep the file open in a separate process.
+        try client.run()
+        defer { if client.isRunning { client.terminate() } }
+        try handle.close()
+        let busy = try await backend.canReplaceBundle()
+        XCTAssertFalse(busy)
+        XCTAssertTrue(client.isRunning)
+        client.terminate()
+        client.waitUntilExit()
+        let idle = try await backend.canReplaceBundle()
+        XCTAssertTrue(idle)
+    }
+
     func testMissingBackendSaysHowToReinstallIt() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

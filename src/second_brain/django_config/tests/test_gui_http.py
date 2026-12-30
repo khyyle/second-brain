@@ -97,6 +97,8 @@ def test_swift_client_http_and_server_events(live_gui_backend):
         [
             "swift",
             "test",
+            "--disable-keychain",
+            "--disable-netrc",
             "--package-path",
             str(ROOT / "gui/SecondBrainBar"),
             "--filter",
