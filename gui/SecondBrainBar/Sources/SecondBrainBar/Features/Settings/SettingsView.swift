@@ -72,15 +72,9 @@ struct SettingsView: View {
     }
 
     private var unavailable: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Loading settings…")
-                .font(Theme.Font.body(12, weight: .semibold))
-                .foregroundStyle(Theme.Colors.textPrimary)
-            Text("Settings are loaded from the local backend.")
-                .font(Theme.Font.body(11.5))
-                .foregroundStyle(Theme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        Text("Loading settings…")
+            .font(Theme.Font.body(12, weight: .semibold))
+            .foregroundStyle(Theme.Colors.textPrimary)
         .padding(.vertical, 8)
     }
 
