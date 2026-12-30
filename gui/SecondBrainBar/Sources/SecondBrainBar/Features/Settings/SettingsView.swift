@@ -10,6 +10,7 @@ struct SettingsView: View {
     // Leave each value nil until the user changes that switch.
     @State private var checkAutomatically: Bool?
     @State private var installAutomatically: Bool?
+    @State private var confirmingRestart = false
 
     @State private var catalog: ApplicationCatalog?
     @State private var provider = ""
@@ -20,10 +21,19 @@ struct SettingsView: View {
     @State private var connectStatus: [String: ConnectStatus] = [:]
     @State private var connectError: String?
     @State private var checkingInference = false
-    @State private var loaded = false
+    @State private var original: (PreferencesResponse, [WatchedFolder])?
+    private var loaded: Bool { original != nil }
     @State private var saving = false
     @State private var errorMessage: String?
     private var api: BackendClient { store.api }
+
+    private var hasUnsavedChanges: Bool {
+        guard let (preferences, folders) = original else { return false }
+        let cap = preferences.compilation.max_cost_per_build_usd
+        return checkAutomatically != nil || installAutomatically != nil || watched != folders
+            || provider != preferences.compilation.provider || costCap != (cap > 0 ? String(cap) : "")
+            || triageEnabled != preferences.triage.enabled || triageProfile != preferences.triage.profile
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -201,8 +211,20 @@ struct SettingsView: View {
                             .labelsHidden().toggleStyle(.switch).tint(Theme.Colors.accent)
                     }
                 }
-                TextAction(title: "Check for Updates…", icon: "arrow.clockwise", restTint: Theme.Colors.accent) {
-                    controller.checkForUpdates(nil)
+                if !updates.showsRestart {
+                    TextAction(title: "Check for Updates…", icon: "arrow.clockwise",
+                               restTint: Theme.Colors.accent, enabled: updates.canCheckForUpdates) {
+                        controller.checkForUpdates(nil)
+                    }
+                } else {
+                    UpdateAction {
+                        if hasUnsavedChanges { confirmingRestart = true }
+                        else { updates.restart() }
+                    }
+                    .confirmationDialog("Discard unsaved settings and restart?",
+                                        isPresented: $confirmingRestart, titleVisibility: .visible) {
+                        Button("Discard and Restart", action: updates.restart)
+                    }
                 }
             }
         }
@@ -278,7 +300,7 @@ struct SettingsView: View {
                 triageEnabled = p.triage.enabled
                 triageProfile = p.triage.profile
                 watched = f
-                loaded = true
+                original = (p, f)
                 for target in ["claude-desktop", "chatgpt-desktop", "cursor"] {
                     let status: IntegrationStatus = try await api.request("/integrations/mcp/\(target)")
                     connectStatus[target] = status.configured ? .done : .idle

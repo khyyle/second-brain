@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
     private let config = AppConfig.default
+    private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Second Brain"
     private var statusItem: NSStatusItem!
     private var panel: NSPanel?
     private var store: PipelineStore?
@@ -21,7 +22,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
         )
         if let button = statusItem.button {
             button.image = Self.statusBarIcon()
-            button.toolTip = "Second Brain"
+            button.toolTip = appName
             button.action = #selector(statusItemClicked(_:))
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -44,26 +45,43 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !preparingUpdate else { return .terminateCancel }
+        guard quitDeadline == nil else { return .terminateLater }
         guard updates.requiresSafeQuit else {
-            return prepareToQuit { sender.reply(toApplicationShouldTerminate: true) }
+            return prepareToQuit { self.finishQuit(sender) }
         }
-        guard !preparingUpdate else { return .terminateLater }
+        finishQuit(sender)
+        return .terminateLater
+    }
+
+    private func finishQuit(_ sender: NSApplication) {
+        // Sparkle may have staged an update while Quit waited for sign-in cleanup.
+        guard updates.requiresSafeQuit else {
+            sender.reply(toApplicationShouldTerminate: true)
+            return
+        }
         preparingUpdate = true
         Task {
             do {
                 try await updates.prepareForInstallation(backend: backend, store: store, intake: intake)
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {
-                preparingUpdate = false
-                if panel?.isVisible == true { store?.setWindowVisible(true) }
                 sender.reply(toApplicationShouldTerminate: false)
+                // A client discovered by the final check may have arrived after shutdown.
+                if !backend.isRunning {
+                    do { try await backend.connectOrStart(config: config) }
+                    catch { store?.actionError = error.localizedDescription }
+                }
+                if panel?.isVisible == true { store?.setWindowVisible(true) }
+                updates.installationDeferred()
+                preparingUpdate = false
                 let alert = NSAlert()
                 alert.messageText = "Second Brain can’t update yet"
                 alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: "Keep Using Second Brain")
                 alert.runModal()
             }
         }
-        return .terminateLater
     }
 
     func prepareToQuit(timeout: TimeInterval = 20, reply: @escaping () -> Void) -> NSApplication.TerminateReply {
@@ -161,7 +179,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
         }
         menu.addItem(.separator())
         menu.addItem(
-            withTitle: "Quit Second Brain",
+            withTitle: "Quit \(appName)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
@@ -177,7 +195,7 @@ final class StatusBarController: NSObject, NSApplicationDelegate, NSMenuItemVali
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(
-            withTitle: "Quit Second Brain",
+            withTitle: "Quit \(appName)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )

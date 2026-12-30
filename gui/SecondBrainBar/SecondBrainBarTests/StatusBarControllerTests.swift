@@ -35,8 +35,10 @@ final class StatusBarControllerTests: XCTestCase {
         releaseStart.signal()
         await fulfillment(of: [deleting], timeout: 2)
         XCTAssertFalse(didReply)
+        XCTAssertTrue(login.isBusy)
         releaseDelete.signal()
         await fulfillment(of: [replied], timeout: 2)
+        XCTAssertFalse(login.isBusy)
         XCTAssertEqual(controller.applicationShouldTerminate(.shared), .terminateNow)
     }
 
@@ -95,7 +97,9 @@ final class StatusBarControllerTests: XCTestCase {
         let controller = StatusBarController()
         XCTAssertEqual(controller.prepareToQuit(timeout: 0) { replied.fulfill() }, .terminateLater)
         await fulfillment(of: [replied], timeout: 2)
+        XCTAssertTrue(login.isBusy)
         release.signal()
         await login.abandon()?.value
+        XCTAssertFalse(login.isBusy)
     }
 }

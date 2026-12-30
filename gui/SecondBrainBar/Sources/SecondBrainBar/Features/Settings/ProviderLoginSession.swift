@@ -19,6 +19,7 @@ final class ProviderLoginSession: ObservableObject {
 
     // The single panel owns the login; Quit only needs a handle to that session's cleanup.
     private(set) static weak var active: ProviderLoginSession?
+    var isBusy: Bool { display.phase != .closed || operation != nil }
     @Published private(set) var display = Display()
     private let api: BackendClient
     private var sessionPath: String?
