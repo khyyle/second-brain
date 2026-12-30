@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Vault counts, or progress and Stop for the current build.
 struct FooterStatus: View {
     @EnvironmentObject private var store: PipelineStore
 

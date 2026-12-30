@@ -1,0 +1,36 @@
+# SHA-256  destination  source URL. Only the runtime subset of Zig is included.
+
+# astral-dev-toolchain-git 2.56.1: Git, Astral build and toolchain sources.
+f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f  git/git-2.56.1.tar.xz  https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz
+1e711a786fa686e99acdb896b396fd1c9ea58c05df2b1485c8f82f3a72d539d3  git/git-build-3cc2bacbb2bec3a5ea16a03b74914535d05e7c19.tar.gz  https://codeload.github.com/astral-sh/git-build/tar.gz/3cc2bacbb2bec3a5ea16a03b74914535d05e7c19
+53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384  git/pcre2-10.49.tar.bz2  https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2
+107afa7819b500c573b21a160b08f1a20bc2dfd99550717e1ffbbdb09da7ec6e  git/rust-src-1.100.0.tar.xz  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+1e89bf06610b769a8c77676c6c8d54b093a0db60f4891f2f91014829012f0e24  git/zig-0.17.1.tar.xz  https://ziglang.org/download/0.17.1/zig-0.17.1.tar.xz
+
+# opencv-python 5.1.0.95: FFmpeg and the scripts that turn the Homebrew formula into an LGPL build.
+8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e  ffmpeg/ffmpeg-9.0.2.tar.xz  https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
+1f3e7264a319af3096a9487b6847cf8dc1f888c7798a66b5f91bde1459a7a421  ffmpeg/ffmpeg.rb  https://raw.githubusercontent.com/Homebrew/homebrew-core/e1b76dede00f5b34ee6488722499c7de7964daf1/Formula/f/ffmpeg.rb
+4a3397de14911bab71c91c1d6250a59d3a345ccc0f0d437ced82db83c2f389ac  ffmpeg/build_wheels_macos.yml  https://raw.githubusercontent.com/opencv/opencv-python/329633e9cd653b68e412c800966bd2d79cd1991e/.github/workflows/build_wheels_macos.yml
+af2bc407bf64976924b9f79fb8b81743ce1a65fd857a415081d1f61c43b4ee26  ffmpeg/travis_config.sh  https://raw.githubusercontent.com/opencv/opencv-python/329633e9cd653b68e412c800966bd2d79cd1991e/travis_config.sh
+d6c11a2df12854ef487b4187ecd6fd85b8584669381a886496fb7769fd840889  ffmpeg/travis_osx_brew_cache.sh  https://raw.githubusercontent.com/opencv/opencv-python/329633e9cd653b68e412c800966bd2d79cd1991e/travis_osx_brew_cache.sh
+09d719058e782ac7bc71ba21c944e1136cde2bb957c0e888121f0218d6b5f02c  ffmpeg/opencv-python-LICENSE.txt  https://raw.githubusercontent.com/opencv/opencv-python/329633e9cd653b68e412c800966bd2d79cd1991e/LICENSE.txt
+
+# SciPy 1.17.1: Homebrew gcc@13 13.4.0, arm64_sonoma bottle rebuild 2.
+9c4ce6dbb040568fdc545588ac03c5cbc95a8dbf0c7aa490170843afb59ca8f5  gcc/gcc-13.4.0.tar.xz  https://ftp.gnu.org/gnu/gcc/gcc-13.4.0/gcc-13.4.0.tar.xz
+60b22ae7f5f78b41e12c51d8c6e99ba933a7e124454fe8cdbff7200505167949  gcc/gcc-13.4.0.diff  https://raw.githubusercontent.com/Homebrew/formula-patches/8bbfd6c920e63f6ed1bf143771bfbfed0a3aaa1d/gcc/gcc-13.4.0.diff
+5322586e284f50e2df2806aa805a33b3bdf7364edbe835a5303745b40f4dbe65  gcc/formula-patches-LICENSE  https://raw.githubusercontent.com/Homebrew/formula-patches/8bbfd6c920e63f6ed1bf143771bfbfed0a3aaa1d/LICENSE
+3539ff782ad920169ab594ba7a106bef478b2b842642d95573a62cd58ddee015  gcc/gcc@13.rb  https://raw.githubusercontent.com/Homebrew/homebrew-core/af36c21c1e30bdae763ec747504dff4ea25540f3/Formula/g/gcc@13.rb
+f80329e58613ad669c0e73cb132d8060b9b2c55e339c73848068e4d1567f4627  homebrew-core-LICENSE.txt  https://raw.githubusercontent.com/Homebrew/homebrew-core/af36c21c1e30bdae763ec747504dff4ea25540f3/LICENSE.txt
+70d8235813f64100feb8f3c3ef4eb9e339e84e831940363ec795a048ae625852  gcc/scipy-wheels.yml  https://raw.githubusercontent.com/scipy/scipy/527eb7fd7953a1de068f94bf8b322f249b9405ae/.github/workflows/wheels.yml
+221e59f5e910fd7f94e44f0dac77436a11338c285c6346232e4a850a50da0e94  gcc/scipy-LICENSE.txt  https://raw.githubusercontent.com/scipy/scipy/527eb7fd7953a1de068f94bf8b322f249b9405ae/LICENSE.txt
+
+# Shapely 2.1.2: GEOS and wheel build instructions.
+df2c50503295f325e7c8d7b783aca8ba4773919cde984193850cf9e361dfd28c  geos/geos-3.13.1.tar.bz2  https://download.osgeo.org/geos/geos-3.13.1.tar.bz2
+2ed4ecb28320a433db18a5bf029986aa8afcfd740745e78847e330d5d94922a9  geos/shapely-2.1.2.tar.gz  https://files.pythonhosted.org/packages/4d/bc/0989043118a27cccb4e906a46b7565ce36ca7b57f5a18b78f4f1b0f72d9d/shapely-2.1.2.tar.gz
+95843acc6dc381616ead5dfa2327a7abf3904886fe82a524faeb8c2e78fb5519  geos/shapely-release.yml  https://raw.githubusercontent.com/shapely/shapely/5fb639d1056888d135fe56bfaf750c9648addeec/.github/workflows/release.yml
+f8a865314d9b4f4164eb59235f716fa3765498c9dd6ac5532945f9dae8891edd  geos/install_geos.sh  https://raw.githubusercontent.com/shapely/shapely/5fb639d1056888d135fe56bfaf750c9648addeec/ci/install_geos.sh
+
+# hf-xet 1.4.3: the sdist contains the Cargo.lock that pins the two MPL crates.
+8ddedb73c8c08928c793df2f3401ec26f95be7f7e516a7bee2fbb546f6676113  hf-xet/hf_xet-1.4.3.tar.gz  https://files.pythonhosted.org/packages/53/92/ec9ad04d0b5728dca387a45af7bc98fbb0d73b2118759f5f6038b61a57e8/hf_xet-1.4.3.tar.gz
+faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34  hf-xet/colored-3.1.1.crate  https://static.crates.io/crates/colored/colored-3.1.1.crate
+04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d  hf-xet/option-ext-0.2.0.crate  https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate

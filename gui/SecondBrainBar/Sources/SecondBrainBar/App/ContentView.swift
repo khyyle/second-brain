@@ -210,6 +210,7 @@ struct ContentView: View {
         HStack(spacing: 9) {
             FooterStatus()
             Spacer(minLength: 6)
+            UpdateAction()
             TextAction(title: "Reveal", help: "Show the Second Brain folder in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([config.vaultRoot])
             }

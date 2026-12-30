@@ -40,10 +40,9 @@ def main() -> None:
         SECOND_BRAIN_PORT=str(client.port),
     )
     package = str(ROOT / "gui" / "SecondBrainBar")
-    subprocess.run(["swift", "build", "--package-path", package], check=True)
-    binary_directory = subprocess.check_output(
-        ["swift", "build", "--package-path", package, "--show-bin-path"], text=True
-    ).strip()
+    build = ["swift", "build", "--disable-keychain", "--disable-netrc", "--package-path", package]
+    subprocess.run(build, check=True)
+    binaries = Path(subprocess.check_output([*build, "--show-bin-path"], text=True).strip())
     # A real debug bundle gives macOS a distinct app identity, menus, and accessibility.
     identity = hashlib.sha256(f"{client.vault}:{client.port}".encode()).hexdigest()[:12]
     bundle = (
@@ -52,9 +51,14 @@ def main() -> None:
     contents = bundle / "Contents"
     (contents / "MacOS").mkdir(parents=True, exist_ok=True)
     (contents / "Resources").mkdir(exist_ok=True)
-    shutil.copy2(Path(binary_directory) / "SecondBrainBar", contents / "MacOS" / "SecondBrainBar")
+    shutil.copy2(binaries / "SecondBrainBar", contents / "MacOS" / "SecondBrainBar")
+    subprocess.run(
+        ["ditto", binaries / "Sparkle.framework", contents / "Frameworks/Sparkle.framework"],
+        check=True,
+    )
     resources = ROOT / "gui" / "SecondBrainBar" / "Resources"
     info = plistlib.loads((resources / "Info.plist").read_bytes())
+    info.pop("SUFeedURL")  # A development build must never update itself to a release.
     info.update(
         CFBundleIdentifier=f"com.secondbrain.development.{identity}",
         CFBundleName="Second Brain Dev",

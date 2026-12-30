@@ -22,6 +22,16 @@
     <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>SUFeedURL</key>
+    <string>https://github.com/khyyle/second-brain/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>w38O7RMfOWcuswMc+tEgJ2IVhhhNQfR6OcderTdMg+M=</string>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SURequireFeedBundleIdentifier</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticTermination</key>

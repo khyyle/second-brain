@@ -18,9 +18,14 @@ born-digital. Genuinely typed PDFs use a small set of named fonts
 from __future__ import annotations
 
 import logging
+import os
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
-import fitz
+import pypdfium2 as pdfium
+from docling.utils.locks import pypdfium2_lock
 
 from second_brain.apps.ingestion.services.parsing.parser_protocol import ParseLane
 from second_brain.errors import SecondBrainError
@@ -40,34 +45,86 @@ class UnreadablePdfError(SecondBrainError):
 # characters. Near-empty pages are either blank or scanned images.
 SCANNED_TEXT_THRESHOLD = 20
 
-# Number of distinct San-Francisco font subsets on a page above which we
-# treat it as a handwriting-with-OCR export. Calibrated on goodnotes->pdf exports
+# Number of distinct San Francisco subsets at which we treat a page as a
+# handwriting-with-OCR export. Calibrated on GoodNotes PDF exports.
 HANDWRITING_SFNS_THRESHOLD = 3
 
 
-def _count_sfns_fonts(page: fitz.Page) -> int:
-    """Count distinct San-Francisco font subsets used on a page.
+@contextmanager
+def open_pdf(path: Path) -> Iterator[pdfium.PdfDocument]:
+    """Open a PDF for inspection or rendering, including valid zero-page documents."""
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    # PDFium isn't thread-safe, even across documents. Share Docling's lock.
+    with pypdfium2_lock:
+        # PdfDocument(path) rejects zero pages. The native loader distinguishes
+        # an empty document from a failed open, and PdfDocument owns the handle.
+        handle = pdfium.raw.FPDF_LoadDocument(os.fsencode(path), None)
+        if not handle:
+            raise UnreadablePdfError(UNREADABLE_PDF_REASON)
+        with pdfium.PdfDocument(handle) as doc:
+            yield doc
 
-    Parameters
-    ----------
-    page: fitz.Page
-        The page to inspect.
 
-    Returns
-    -------
-    int
-        Number of distinct fonts whose base name contains ``SFNS``.
-    """
-    base_name_index = 3  # position of the font base name in PyMuPDF's font tuple
-    return sum(1 for font in page.get_fonts(full=False) if "SFNS" in str(font[base_name_index]))
+def _count_page_objects(page: pdfium.PdfPage) -> tuple[int, int]:
+    """Count distinct SFNS subsets and images used on the page, including nested forms."""
+    sfns = set()
+    images = 0
+    for obj in page.get_objects():
+        if obj.type == pdfium.raw.FPDF_PAGEOBJ_IMAGE:
+            images += 1
+        elif obj.type == pdfium.raw.FPDF_PAGEOBJ_TEXT:
+            try:
+                name = obj.get_font().get_base_name()
+            except (pdfium.PdfiumError, UnicodeDecodeError):
+                # A missing or non-UTF-8 font name isn't evidence of handwriting.
+                continue
+            if "SFNS" in name:
+                sfns.add(name)
+    return len(sfns), images
 
 
-def classify_page(page: fitz.Page) -> ParseLane:
+@dataclass(frozen=True)
+class PageRoute:
+    """The chosen parser and its evidence, without any page content."""
+
+    lane: ParseLane
+    reason: str
+    text_chars: int
+    sfns_fonts: int
+    images: int
+
+    @classmethod
+    def inspect(cls, page: pdfium.PdfPage) -> PageRoute:
+        """Apply the first matching rule to a page's text and resource counts."""
+        with closing(page.get_textpage()) as text:
+            # PDFium emits CRLF. Count each line break once at the scan threshold.
+            chars = len(text.get_text_bounded().replace("\r\n", "\n").strip())
+        sfns, images = _count_page_objects(page)
+        if sfns >= HANDWRITING_SFNS_THRESHOLD:
+            return cls(ParseLane.OCR, "sfns_fonts", chars, sfns, images)
+        if chars < SCANNED_TEXT_THRESHOLD and images:
+            return cls(ParseLane.OCR, "sparse_text_with_image", chars, sfns, images)
+        return cls(ParseLane.DOCLING, "default", chars, sfns, images)
+
+    def metadata(self, page_number: int) -> dict[str, str | int]:
+        """Serialize the rule and counts for the PDF's JSON sidecar."""
+        return {
+            "page_number": page_number,
+            "lane": self.lane.value,
+            "reason": self.reason,
+            "text_chars": self.text_chars,
+            "sfns_fonts": self.sfns_fonts,
+            "images": self.images,
+        }
+
+
+def classify_page(page: pdfium.PdfPage) -> ParseLane:
     """Classify a single PDF page into a parse lane.
 
     Parameters
     ----------
-    page: fitz.Page
+    page: pdfium.PdfPage
         The page to classify.
 
     Returns
@@ -76,18 +133,7 @@ def classify_page(page: fitz.Page) -> ParseLane:
         ``OCR`` for handwriting-with-OCR or scanned image pages,
         ``DOCLING`` for genuinely born-digital typed pages.
     """
-    text_len = len(page.get_text().strip())
-    sfns = _count_sfns_fonts(page)
-
-    # Handwriting export: many SF font subsets from the baked-in OCR layer.
-    if sfns >= HANDWRITING_SFNS_THRESHOLD:
-        return ParseLane.OCR
-
-    # Scanned image page: essentially no text layer but a page image present.
-    if text_len < SCANNED_TEXT_THRESHOLD and bool(page.get_images()):
-        return ParseLane.OCR
-
-    return ParseLane.DOCLING
+    return PageRoute.inspect(page).lane
 
 
 def classify_pdf_pages(pdf_path: str | Path) -> list[ParseLane]:
@@ -109,23 +155,25 @@ def classify_pdf_pages(pdf_path: str | Path) -> list[ParseLane]:
     UnreadablePdfError
         If the file isn't a PDF that can be opened.
     """
-    pdf_path = Path(pdf_path)
-    try:
-        doc = fitz.open(str(pdf_path))
-    except fitz.FileDataError as exc:
-        raise UnreadablePdfError(UNREADABLE_PDF_REASON) from exc
-    try:
-        lanes = [classify_page(page) for page in doc]
-    finally:
-        doc.close()
+    return [route.lane for route in inspect_pdf_pages(pdf_path)]
 
-    if lanes:
-        ocr_count = lanes.count(ParseLane.OCR)
+
+def inspect_pdf_pages(pdf_path: str | Path) -> list[PageRoute]:
+    """Classify each page once and retain the reason for the decision."""
+    pdf_path = Path(pdf_path)
+    routes = []
+    with open_pdf(pdf_path) as doc:
+        for page in doc:
+            with closing(page):
+                routes.append(PageRoute.inspect(page))
+
+    if routes:
+        ocr_count = sum(route.lane == ParseLane.OCR for route in routes)
         logger.info(
             "Classified %s: %d page(s), %d handwritten/scanned -> OCR, %d typed -> Docling",
             pdf_path.name,
-            len(lanes),
+            len(routes),
             ocr_count,
-            len(lanes) - ocr_count,
+            len(routes) - ocr_count,
         )
-    return lanes
+    return routes

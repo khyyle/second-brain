@@ -38,7 +38,8 @@ class ToolRequest(RequestSchema):
 
 
 @router.post(
-    "/assistant-tools/{name}", response={200: str, 400: ErrorResponse, 503: ErrorResponse}
+    "/assistant-tools/{name}",
+    response={200: str, 400: ErrorResponse, 409: ErrorResponse, 503: ErrorResponse},
 )
 def invoke_tool(request: HttpRequest, name: ToolName, payload: ToolRequest) -> str:
     """Validate arguments and invoke an allowlisted assistant tool.

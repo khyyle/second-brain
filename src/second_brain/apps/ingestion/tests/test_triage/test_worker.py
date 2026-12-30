@@ -6,6 +6,7 @@ from threading import Event, Thread
 from unittest.mock import Mock
 
 import pytest
+from django.test import Client
 
 from second_brain.apps.inference.errors import (
     InferenceServerOfflineError,
@@ -15,7 +16,9 @@ from second_brain.apps.inference.services.worker_status import WorkerStatus, wri
 from second_brain.apps.ingestion.services.triage import classification, worker
 from second_brain.apps.ingestion.services.triage.triage_decisions import TriageStore
 from second_brain.apps.preferences.services.user_settings import update_preferences
+from second_brain.django_config.errors import ConflictError
 from second_brain.django_config.paths import get_vault_paths
+from second_brain.django_config.vault_storage import vault_lock
 from second_brain.pipeline_config import PipelineConfig
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -98,6 +101,45 @@ def test_thread_processes_chats_on_readiness_wake_and_periodic_rescan(
     ]
     assert all(s["error"] is None and datetime.fromisoformat(s["started_at"]) for s in statuses)
     assert set(TriageStore().get_decisions().values()) == {"worthwhile"}
+
+
+def test_update_waits_for_triage_even_if_the_activity_file_disappears(
+    config: PipelineConfig, api_client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ready()
+    _chat(config, "a.md")
+    stop, wake = Event(), Event()
+    monkeypatch.setattr(wake, "wait", lambda _delay: stop.set())
+    monkeypatch.setattr(stop, "wait", lambda _delay: pytest.fail("unexpected triage backoff"))
+    checks = []
+
+    def generate(*args: object, **kwargs: object) -> str:
+        checks.append(api_client.get("/v1/update-readiness").json())
+        worker.clear_triage_status()
+        with pytest.raises(ConflictError), vault_lock("update", blocking=False):
+            pytest.fail("Update started during inference")
+        return '{"decision":"worthwhile", "confidence":1}'
+
+    monkeypatch.setattr(classification, "generate_json", generate)
+    worker.run_triage(stop, wake)
+    with vault_lock("update", blocking=False):
+        assert api_client.get("/v1/update-readiness").json()["ready"] is True
+    assert checks[0]["ready"] is False and "triage" in checks[0]["reason"]
+    assert TriageStore().get_decisions() == {"chatgpt/a.md": "worthwhile"}
+
+
+def test_triage_defers_new_chats_during_an_update(
+    config: PipelineConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ready()
+    _chat(config, "a.md")
+    stop, wake = Event(), Event()
+    monkeypatch.setattr(wake, "wait", lambda _delay: stop.set())
+    generate = Mock(return_value='{"decision":"worthwhile", "confidence":1}')
+    monkeypatch.setattr(classification, "generate_json", generate)
+    with vault_lock("update", blocking=False):
+        worker.run_triage(stop, wake)
+    generate.assert_not_called()
 
 
 def test_retry_delays_are_bounded_ignore_wakes_and_reset_after_progress(

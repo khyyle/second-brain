@@ -18,7 +18,7 @@ from second_brain.apps.preferences.services.user_settings import (
     get_pipeline_config,
     get_preferences,
 )
-from second_brain.django_config.vault_storage import vault_lock
+from second_brain.django_config.vault_storage import vault_lock, work_admission
 
 
 def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = False) -> BuildRun:
@@ -51,7 +51,7 @@ def request_build(*, full: bool = False, dry_run: bool = False, preview: bool = 
     preferences = get_preferences().model_dump(mode="json")
     config = get_pipeline_config(preferences)
     run_id = uuid4()
-    with vault_lock("raw-sources"), vault_lock("grouping"):
+    with work_admission(), vault_lock("raw-sources"), vault_lock("grouping"):
         root = snapshot_dir(run_id)
         root.mkdir(parents=True, mode=0o700)
         try:

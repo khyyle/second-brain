@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import Darwin
 
 /// Tracks parse, triage, and build progress independently in each desktop snapshot.
 @MainActor
@@ -125,6 +126,26 @@ final class PipelineStore: ObservableObject {
     }
     func dismissTriageError() { dismissedTriageError = triageStatus?.error }
     func isRemoving(_ path: String) -> Bool { removingSources.contains(path) }
+
+    /// Hold the vault's update lock from the idle check through backend shutdown.
+    func withIdlePipeline(_ shutdown: () async throws -> Void) async throws {
+        // Workers take a shared lock when starting work. The exclusive lock closes the
+        // gap where a watched file could arrive after the backend reports it's idle.
+        let path = api.config.vaultRoot.appending(path: ".backend/locks/update.lock").path
+        let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw BackendError(message: "Couldn’t open the vault’s update lock.") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            throw BackendError(message: "The vault is busy. Wait for the current operation to finish.")
+        }
+        struct Readiness: Decodable { let ready: Bool; let reason: String }
+        let status: Readiness = try await api.request("/update-readiness", timeout: 5)
+        guard status.ready else { throw BackendError(message: status.reason) }
+        guard !startingBuild, removingSources.isEmpty else {
+            throw BackendError(message: "Wait for the current library change to finish.")
+        }
+        try await shutdown()
+    }
 
     func refreshNow() async {
         guard !refreshing else { return }

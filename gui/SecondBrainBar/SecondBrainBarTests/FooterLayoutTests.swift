@@ -4,8 +4,9 @@ import XCTest
 
 @MainActor
 final class FooterLayoutTests: XCTestCase {
-    func testConcurrentParseAndTriageDoNotAddFooterLines() async throws {
-        func footerSize(ingesting: Bool) async throws -> CGSize {
+    func testUpdateAndImportActivityKeepTheIdleFooterSize() async throws {
+        let updates = UpdateController()
+        func footerSize(ingesting: Bool = false) async throws -> CGSize {
             var snapshot = APIFixtures.desktop()
             if ingesting {
                 snapshot["imports"] = [APIFixtures.importFile(path: "/drops/Glow - Generative Flow with Invertible 1x1 Convolutions.pdf", status: "processing")]
@@ -17,13 +18,21 @@ final class FooterLayoutTests: XCTestCase {
             XCTAssertTrue(store.hasState)
             let footer = ContentView(config: harness.config).footer
                 .environmentObject(store)
+                .environmentObject(updates)
                 .padding(.horizontal, 14)
-                .frame(width: Theme.Metric.popoverWidth)
-            return NSHostingView(rootView: footer).fittingSize
+            XCTAssertLessThanOrEqual(NSHostingView(rootView: footer.fixedSize()).fittingSize.width,
+                                     Theme.Metric.popoverWidth)
+            return NSHostingView(rootView: footer.frame(width: Theme.Metric.popoverWidth)).fittingSize
         }
 
-        let idle = try await footerSize(ingesting: false)
+        let idle = try await footerSize()
         let busy = try await footerSize(ingesting: true)
+        updates.stage {}
+        let ready = try await footerSize()
+        updates.restart()
+        let restarting = try await footerSize()
         XCTAssertEqual(busy, idle)
+        XCTAssertEqual(ready, idle)
+        XCTAssertEqual(restarting, idle)
     }
 }

@@ -89,6 +89,8 @@ def write_parse_output(
         ],
         "diagrams": result.diagrams,
     }
+    if "page_routes" in result.metadata:
+        json_data["page_routes"] = result.metadata["page_routes"]
     atomic_write(json_path, json.dumps(json_data, indent=2, ensure_ascii=False))
 
     logger.info("Wrote parse output: %s (.md + .json)", stem)

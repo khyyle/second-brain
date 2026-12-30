@@ -17,6 +17,7 @@ jobs:
   draft:
     if: github.event_name == 'push' && github.event.created
     concurrency: release-${{ github.ref }}
+    environment: release
     runs-on: macos-latest
     timeout-minutes: 45
     permissions:
@@ -75,26 +76,50 @@ jobs:
           fi
       - &package
         id: package
-        name: Build and verify the standalone app and disk image
+        name: Build and verify the standalone app and Sparkle ZIP
         run: make package-check
+      - &sources
+        id: sources
+        name: Package and verify corresponding third-party sources
+        run: make release-sources
       # The tag or release may have changed during the build.
       - *check-release
-      # Public Actions artifacts would expose the DMG before publication. Upload only to the draft.
+      - name: Fetch the latest stable feed for signing and build checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          stable=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$stable" ]]; then
+            gh release download --pattern appcast.xml --output "$RUNNER_TEMP/published.xml"
+            echo "PUBLISHED_APPCAST=$RUNNER_TEMP/published.xml" >> "$GITHUB_ENV"
+          fi
+      - name: Sign and verify the update and appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          : "${SPARKLE_PRIVATE_KEY:?Set SPARKLE_PRIVATE_KEY in the release environment}"
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | env -u SPARKLE_PRIVATE_KEY \
+            build/macos/venv/bin/python -I packaging/macos/sparkle_release.py sign
+      # Sparkle sees this feed when the maintainer publishes the draft as the latest release.
       - name: Create a draft and verify the uploaded assets
         env:
           GH_TOKEN: ${{ github.token }}
-          DMG: ${{ steps.package.outputs.dmg }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          SOURCES: ${{ steps.sources.outputs.sources }}
         shell: bash
         working-directory: dist
         run: |
-          : "${DMG:?Packaging did not report a verified disk image}"
-          shasum -a 256 "$DMG" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "$DMG" SHA256SUMS \
+          : "${ARCHIVE:?Packaging did not report a verified update ZIP}"
+          : "${SOURCES:?Packaging did not report verified third-party sources}"
+          shasum -a 256 "$ARCHIVE" appcast.xml "$SOURCES" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" appcast.xml "$SOURCES" SHA256SUMS \
             --draft --verify-tag --title "Second Brain $GITHUB_REF_NAME" \
-            --generate-notes --notes 'The Apple Silicon app is ad hoc signed and not notarized.'
+            --generate-notes --notes "[Install from source](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md#installation). The signed Sparkle update ($ARCHIVE) is for existing installations. The Apple Silicon app is ad hoc signed and not notarized. See $SOURCES for matching third-party sources and build instructions."
           downloaded=$(mktemp -d)
           gh release download "$GITHUB_REF_NAME" --dir "$downloaded" \
-            --pattern "$DMG" --pattern SHA256SUMS
+            --pattern "$ARCHIVE" --pattern appcast.xml --pattern "$SOURCES" --pattern SHA256SUMS
           cmp SHA256SUMS "$downloaded/SHA256SUMS"
           (cd "$downloaded" && shasum -a 256 --check SHA256SUMS)
           # --verify-tag checks existence, not whether the tag moved during upload.
@@ -113,3 +138,4 @@ jobs:
       - *checkout
       - *setup-uv
       - *package
+      - *sources

@@ -1,9 +1,11 @@
 """HTTP entry points for source identities, provenance, and triage decisions."""
 
 from django.http import HttpRequest, StreamingHttpResponse
+from django.views.decorators.cache import never_cache
 from ninja import Query, Router, Status
+from ninja.decorators import decorate_view
 
-from second_brain.apps.library.desktop_schemas import DesktopState
+from second_brain.apps.library.desktop_schemas import DesktopState, UpdateReadiness
 from second_brain.apps.library.models import Source, TriageDecision
 from second_brain.apps.library.schemas import (
     LibraryState,
@@ -24,12 +26,20 @@ from second_brain.apps.library.services import (
     source_queries,
 )
 from second_brain.apps.library.services.desktop_events import stream_desktop_state
-from second_brain.apps.library.services.desktop_state import get_desktop_state
+from second_brain.apps.library.services.desktop_state import get_desktop_state, update_blocker
 from second_brain.apps.preferences.services.user_settings import get_pipeline_config
 from second_brain.django_config.paths import get_vault_paths
 from second_brain.django_config.schemas import ErrorResponse
 
 router = Router(tags=["Library"])
+
+
+@router.get("/update-readiness", response=UpdateReadiness)
+@decorate_view(never_cache)
+def update_readiness(request: HttpRequest) -> UpdateReadiness:
+    """Check active work while the desktop holds the exclusive update lock."""
+    reason = update_blocker()
+    return UpdateReadiness(ready=not reason, reason=reason)
 
 
 @router.get("/desktop-state", response=DesktopState)

@@ -1,5 +1,3 @@
-"""Prepare version metadata for review without committing, tagging or publishing."""
-
 import fcntl
 import os
 import subprocess
@@ -13,8 +11,8 @@ from second_brain.macos_release import bundle_versions, version_tuple
 
 
 def prepare_release(version: str) -> None:
-    """Allow only one release preparation per checkout, including during rollback."""
-    # The directory stays in place when the manifest and lockfile are replaced.
+    """Set the project version, increment the Mac build number and refresh uv.lock."""
+    # Lock the checkout directory because both files are replaced during the update.
     directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
     try:
         try:
@@ -46,12 +44,12 @@ def _update_version(version: str) -> None:
         stage = Path(folder)
         (stage / manifest).write_text(tomlkit.dumps(document))
         (stage / lock).write_bytes(original_lock)
-        # Override uv's ambient project and working directory so it locks the staged version.
+        # An inherited UV_PROJECT can point uv back to the old version in the checkout.
         subprocess.run(["uv", "lock", "--directory", stage, "--project", "."], check=True)
         if manifest.read_bytes() != original_manifest or lock.read_bytes() != original_lock:
             raise ValueError("pyproject.toml or uv.lock changed during preparation. Retry.")
 
-        # Each rename is atomic, but the pair isn't. Restore the manifest if the lock fails.
+        # Keep the original manifest for rollback if replacing uv.lock fails.
         backup = stage / "original.toml"
         backup.write_bytes(original_manifest)
         (stage / manifest).replace(manifest)
