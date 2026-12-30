@@ -14,6 +14,7 @@ from second_brain.macos_release import check_app_metadata
 DIST = Path("dist")
 APP = DIST / "Second Brain.app"
 SIGN_UPDATE = Path("gui/SecondBrainBar/.build/artifacts/secondbrainbar/Sparkle/bin/sign_update")
+SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 
 
 def _verify(archive: Path) -> None:
@@ -44,14 +45,17 @@ def _archive(archive: Path) -> None:
             print(f"archive={archive.name}", file=stream)
 
 
-def _appcast(info: dict, archive: Path, repository: str, signature: str) -> bytes:
-    """Build the XML feed Sparkle reads to find and verify this release's ZIP."""
+def _release_url(info: dict, archive: Path, repository: str) -> str:
     releases = f"https://github.com/{repository}/releases"
     if info["SUFeedURL"] != f"{releases}/latest/download/appcast.xml":
         raise ValueError("Update feed does not match the release repository")
+    return f"{releases}/download/v{info['CFBundleShortVersionString']}/{archive.name}"
+
+
+def _appcast(info: dict, archive: Path, url: str, signature: str) -> bytes:
+    """Build the XML feed Sparkle reads to find and verify this release's ZIP."""
     version = info["CFBundleShortVersionString"]
-    namespace = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-    rss = ET.Element("rss", {"version": "2.0", "xmlns:sparkle": namespace})
+    rss = ET.Element("rss", {"version": "2.0", "xmlns:sparkle": SPARKLE})
     channel = ET.SubElement(rss, "channel")
     ET.SubElement(channel, "title").text = "Second Brain"
     ET.SubElement(channel, "sparkle:bundleIdentifier").text = info["CFBundleIdentifier"]
@@ -64,7 +68,7 @@ def _appcast(info: dict, archive: Path, repository: str, signature: str) -> byte
         item,
         "enclosure",
         {
-            "url": f"{releases}/download/v{version}/{archive.name}",
+            "url": url,
             "length": str(archive.stat().st_size),
             "type": "application/octet-stream",
             "sparkle:edSignature": signature,
@@ -73,29 +77,56 @@ def _appcast(info: dict, archive: Path, repository: str, signature: str) -> byte
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
 
 
-def _sign(info: dict, archive: Path, repository: str, key: bytes) -> None:
+def _check_build(info: dict, feed: bytes) -> None:
+    """Sparkle offers an update only when its build exceeds the installed build."""
+    channel = ET.fromstring(feed).find("channel")
+    if (
+        channel is None
+        or channel.findtext(f"{{{SPARKLE}}}bundleIdentifier") != info["CFBundleIdentifier"]
+    ):
+        raise ValueError("Expected the published Second Brain appcast")
+    published = max(
+        int(item.findtext(f"{{{SPARKLE}}}version") or "") for item in channel.findall("item")
+    )
+    if int(info["CFBundleVersion"]) <= published:
+        raise ValueError(f"Increase the Mac build number above published build {published}.")
+
+
+def _sign(
+    info: dict, archive: Path, repository: str, key: bytes, previous: Path | None = None
+) -> None:
     """Sign the ZIP, embed its signature in the feed, then sign the feed itself."""
     if not info["SUPublicEDKey"] or not key:
         raise ValueError("Configure SUPublicEDKey and the release secret SPARKLE_PRIVATE_KEY")
     private = Ed25519PrivateKey.from_private_bytes(base64.b64decode(key, validate=True))
     if private.public_key().public_bytes_raw() != base64.b64decode(info["SUPublicEDKey"]):
         raise ValueError("Signing key does not match the app's SUPublicEDKey")
+    url = _release_url(info, archive, repository)
+    if previous is not None:
+        # Installed copies trust the key that signed the published feed.
+        subprocess.run([SIGN_UPDATE, "-f", "-", "--verify", previous], input=key, check=True)
+        _check_build(info, previous.read_bytes())
     _verify(archive)
+    with tempfile.TemporaryDirectory(dir=DIST) as folder:
+        feed = Path(folder) / "appcast.xml"
+        sign_appcast(info, archive, url, key, feed)
+        feed.replace(DIST / feed.name)
+
+
+def sign_appcast(info: dict, archive: Path, url: str, key: bytes, feed: Path) -> None:
+    """Sign and verify a Sparkle update for a release or local rehearsal."""
     # Sparkle's `-f -` reads the private key from stdin so it stays out of process listings.
     tool = [SIGN_UPDATE, "-f", "-"]
     signature = subprocess.check_output([*tool, "-p", archive], input=key).decode().strip()
     subprocess.run([*tool, "--verify", archive, signature], input=key, check=True)
-    with tempfile.TemporaryDirectory(dir=DIST) as folder:
-        feed = Path(folder) / "appcast.xml"
-        feed.write_bytes(_appcast(info, archive, repository, signature))
-        subprocess.run([*tool, feed], input=key, check=True)
-        subprocess.run([*tool, "--verify", feed], input=key, check=True)
-        feed.replace(DIST / feed.name)
+    feed.write_bytes(_appcast(info, archive, url, signature))
+    subprocess.run([*tool, feed], input=key, check=True)
+    subprocess.run([*tool, "--verify", feed], input=key, check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Package Second Brain for Sparkle or sign the ZIP and generate appcast.xml."
+        description="Package, compare and sign Second Brain releases for Sparkle."
     )
     parser.add_argument("action", choices=("archive", "sign"))
     args = parser.parse_args()
@@ -106,4 +137,11 @@ if __name__ == "__main__":
     if args.action == "archive":
         _archive(archive)
     else:
-        _sign(info, archive, os.environ["GITHUB_REPOSITORY"], sys.stdin.buffer.read().strip())
+        previous = os.environ.get("PUBLISHED_APPCAST")
+        _sign(
+            info,
+            archive,
+            os.environ["GITHUB_REPOSITORY"],
+            sys.stdin.buffer.read().strip(),
+            Path(previous) if previous else None,
+        )

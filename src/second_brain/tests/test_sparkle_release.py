@@ -21,7 +21,8 @@ INFO = {
 def test_latest_feed_pins_the_exact_release_archive(tmp_path: Path) -> None:
     archive = tmp_path / "update.zip"
     archive.write_bytes(b"payload")
-    xml = release["_appcast"](INFO, archive, "test/app", "signed")
+    url = release["_release_url"](INFO, archive, "test/app")
+    xml = release["_appcast"](INFO, archive, url, "signed")
     channel = ET.fromstring(xml).find("channel")
     assert channel.findtext(SPARKLE + "bundleIdentifier") == "test.app"
     item = channel.find("item")
@@ -35,7 +36,20 @@ def test_latest_feed_pins_the_exact_release_archive(tmp_path: Path) -> None:
         SPARKLE + "edSignature": "signed",
     }
     with pytest.raises(ValueError, match="repository"):
-        release["_appcast"](INFO, archive, "other/app", "signed")
+        release["_release_url"](INFO, archive, "other/app")
+
+
+def test_new_marketing_version_must_advance_the_published_build() -> None:
+    feed = b"""<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+        <channel><sparkle:bundleIdentifier>test.app</sparkle:bundleIdentifier>
+        <item><sparkle:version>42</sparkle:version></item>
+        <item><sparkle:version>9</sparkle:version></item></channel></rss>"""
+    for build in ("41", "42"):
+        with pytest.raises(ValueError, match="above published build 42"):
+            release["_check_build"]({**INFO, "CFBundleVersion": build}, feed)
+    release["_check_build"]({**INFO, "CFBundleVersion": "43"}, feed)
+    with pytest.raises(ValueError, match="appcast"):
+        release["_check_build"](INFO, feed.replace(b"test.app", b"other.app"))
 
 
 def test_cannot_sign_with_missing_or_mismatched_keys(tmp_path: Path) -> None:

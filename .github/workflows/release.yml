@@ -84,6 +84,16 @@ jobs:
         run: make release-sources
       # The tag or release may have changed during the build.
       - *check-release
+      - name: Fetch the latest stable feed for signing and build checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          stable=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$stable" ]]; then
+            gh release download --pattern appcast.xml --output "$RUNNER_TEMP/published.xml"
+            echo "PUBLISHED_APPCAST=$RUNNER_TEMP/published.xml" >> "$GITHUB_ENV"
+          fi
       - name: Sign and verify the update and appcast
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
