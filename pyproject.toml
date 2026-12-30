@@ -33,6 +33,7 @@ dependencies = [
 
 [dependency-groups]
 package = [
+    "cryptography>=40",
     "pyinstaller==6.22.3",
     "pyinstaller-hooks-contrib==2026.11",
     "macholib==1.16.4; sys_platform == 'darwin'",

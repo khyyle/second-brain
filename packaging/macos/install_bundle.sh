@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Publish one complete bundle on the same volume, never a partially copied directory.
 set -euo pipefail
 source=${1:?Expected a staged app}
 destination="${2:?Expected a destination directory}/Second Brain.app"
@@ -24,6 +23,6 @@ fi
 function run([source, target, mode]) {
     ObjC.bindFunction('renamex_np', ['int', ['char *', 'char *', 'unsigned int']]);
     const flag = mode === 'replace' ? 0x2 : 0x4; // RENAME_SWAP or RENAME_EXCL
-    if ($.renamex_np(source, target, flag) !== 0) throw Error('Could not publish ' + target);
+    if ($.renamex_np(source, target, flag) !== 0) throw Error('Could not install ' + target);
 }
 JS

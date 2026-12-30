@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Center-crop before resizing so Finder doesn't stretch a non-square source.
 set -euo pipefail
 cd "$(dirname "$0")/../../gui/SecondBrainBar"
-work=${1:?usage: icon.sh /absolute/path/to/work-directory}
+work=${1:?usage: build_icon.sh /absolute/path/to/work-directory}
 icons="$work/AppIcon.iconset"
 mkdir -p "$icons"
 source=Resources/AppIcon.png

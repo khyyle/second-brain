@@ -1,5 +1,3 @@
-"""Collect attribution for wheels used by the frozen app, not the development environment."""
-
 import re
 import sys
 import sysconfig
@@ -7,7 +5,7 @@ from collections.abc import Iterable
 from importlib.metadata import PackagePath, distributions
 from pathlib import Path
 
-# Missing or abbreviated wheel texts. Recheck the upstream release on version changes.
+# These wheels omit all or part of their license text. Each supplement matches one release.
 SUPPLEMENTS = {
     "antlr4-python3-runtime==4.9.3": "ANTLR.txt",
     "pyobjc-core==12.1": "PyObjC.txt",
@@ -21,7 +19,7 @@ SUPPLEMENTS = {
 
 
 def _is_notice(file: PackagePath) -> bool:
-    # PEP 639 includes arbitrary filenames, e.g. the PDFium build's component licenses.
+    # Wheels can put any filename under licenses/, including PDFium's component notices.
     if ".dist-info/licenses/" in str(file):
         return True
     pattern = r"(licen[cs]e|copying|copyright|notice|authors)([._-].*)?"
@@ -38,14 +36,17 @@ def _read_text(path: Path) -> str:
 
 
 def write_notices(sources: Iterable[str], output: Path) -> None:
-    """Match PyInstaller input paths to wheel RECORDs and preserve the original notices.
+    """Write the Python license and the notices for packages included in the app.
+
+    Each wheel's RECORD lists its installed files. Matching those paths against PyInstaller's
+    selection identifies which packages contributed files to the bundle.
 
     Parameters
     ----------
     sources : iterable of str
         Paths of selected modules, hooks, data and native libraries before freezing.
     output : Path
-        Text resource to include before the bundle is signed.
+        Destination for the app's licenses/Python.txt resource.
     """
     selected = {Path(path) for path in sources}
     parts = [
@@ -57,7 +58,7 @@ def write_notices(sources: Iterable[str], output: Path) -> None:
         f"CPython {sys.version.split()[0]}\n",
         (Path(sysconfig.get_path("stdlib")) / "LICENSE.txt").read_text(encoding="utf-8"),
     ]
-    # Setuptools adds its _vendor directory to sys.path. Its files are already in its RECORD.
+    # Searching all of sys.path would count packages bundled inside setuptools twice.
     wheels = distributions(path=[sysconfig.get_path("purelib")])
     for dist in sorted(wheels, key=lambda item: item.name.lower()):
         name = dist.name.lower().replace("_", "-")

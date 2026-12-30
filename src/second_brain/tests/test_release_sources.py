@@ -1,5 +1,3 @@
-"""Check the source download as a recipient would, without fetching dependencies."""
-
 import tarfile
 from hashlib import sha256
 from pathlib import Path

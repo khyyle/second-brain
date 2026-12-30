@@ -1,5 +1,3 @@
-"""Exercise release preparation in an isolated, dependency-free checkout."""
-
 import fcntl
 import os
 import stat
@@ -66,7 +64,7 @@ def test_overlapping_preparation_leaves_checkout_unchanged(checkout: Path) -> No
 def test_prepare_updates_version_and_build(checkout: Path, override: str | None) -> None:
     env = os.environ.copy()
     if override:
-        # The staged lock must resolve the new version, not this checkout's old manifest.
+        # Simulate running uv in a shell that already points at the original checkout.
         env[override] = str(checkout)
     subprocess.run([sys.executable, PREPARE, "0.10.0"], env=env, check=True)
     assert bundle_versions(checkout) == {
@@ -92,7 +90,6 @@ def test_prepare_updates_version_and_build(checkout: Path, override: str | None)
 def test_failed_preparation_preserves_both_files(checkout: Path, version: str, error: str) -> None:
     files = [checkout / "pyproject.toml", checkout / "uv.lock"]
     original = [path.read_bytes() for path in files]
-    # Even a valid bump must leave both files alone if uv refuses to update the lock.
     result = subprocess.run(
         [sys.executable, PREPARE, version],
         env={**os.environ, "UV_LOCKED": "1"},

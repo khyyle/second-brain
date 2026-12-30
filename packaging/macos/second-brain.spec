@@ -1,5 +1,3 @@
-# PyInstaller owns the macOS code/resource split, relative links and ad hoc signing.
-# The Swift executable, not the frozen console helper, owns the app identity.
 import os
 import plistlib
 import subprocess
@@ -26,15 +24,14 @@ venv = Path(sys.prefix)
 pi = "second_brain/cloud_llm/pi"
 helper = Path(os.environ["PI_DIRECTORY"])
 
-# SwiftPM adds an absolute fallback to its own toolchain. Only the OS Swift
-# runtime belongs on the search path of the staged, arm64-only executable.
+# SwiftPM embeds the build Mac's toolchain path. Other Macs load Swift from /usr/lib.
 swift = work / "SecondBrainBar"
 for cmd, _, data in MachO(str(swift)).headers[0].commands:
     if cmd.cmd == LC_RPATH and data.startswith(b"/") and not data.startswith(b"/usr/lib/"):
         path = data.rstrip(b"\0").decode()
         subprocess.run(["xcrun", "install_name_tool", "-delete_rpath", path, swift], check=True)
 
-# Django, Docling and MLX resolve modules by name at runtime.
+# PyInstaller misses modules that Django, Docling and MLX import by name at runtime.
 datas, binaries, hidden = collect_all("docling")
 datas += collect_data_files("second_brain.apps.wiki", subdir="obsidian")
 hidden += collect_submodules("second_brain", filter=lambda name: "tests" not in name.split("."))
@@ -42,7 +39,9 @@ hidden += collect_submodules("mlx_vlm.models")
 hidden += ["mlx._reprlib_fix"]
 for package in ("docling_core", "docling_ibm_models", "mlx", "llama_cpp"):
     datas += collect_data_files(package)
-# docling-parse 5.8 reads only the immediate AFMs and the active CID and glyph maps.
+
+# docling-parse 5.8 uses the top-level font metrics when a PDF omits character widths.
+# It skips the duplicates and undefined subdirectories.
 unused_pdf_data = [
     "fonts/custom/Microsoft/duplicates/**", "fonts/custom/Microsoft/undefined/**",
     "glyphs/custom/TeX/**", "glyphs/custom/MathematicalPi/MathematicalPi.dat*",
@@ -73,13 +72,12 @@ datas += [
 ]
 analysis = Analysis(
     ["entry.py"], binaries=binaries, datas=datas, hiddenimports=hidden,
-    # Local inference needs neither training datasets nor XML Schematron validation.
     excludes=["datasets", "pyarrow", "lxml.isoschematron"],
-    # Ship the source alongside the bytecode of these MPL-covered modules.
+    # pyz+py includes the Python source required by these packages' MPL licenses.
     module_collection_mode={"certifi": "pyz+py", "tqdm": "pyz+py"},
 )
-# Transformers can discover an excluded package via leftover wheel metadata.
-# The local API uses neither the Django admin site nor translations (USE_I18N=False).
+
+# Transformers checks wheel metadata to decide whether datasets and pyarrow are installed.
 unused_data = (
     "datasets-", "pyarrow-", "django/contrib/admin/static/", "django/contrib/gis/static/",
     "docx/templates/", "pptx/templates/", "jsonschema/benchmarks/",
@@ -104,7 +102,7 @@ backend = EXE(
     PYZ(analysis.pure), analysis.scripts, [], exclude_binaries=True,
     name="second-brain", console=True, target_arch="arm64", upx=False,
 )
-# Override the console bootloader's default; this is an LSUIElement app.
+# PyInstaller treats the console backend as a background app. The Swift menu bar needs windows.
 info.update(LSBackgroundOnly=False, LSMinimumSystemVersion=os.environ["MACOSX_DEPLOYMENT_TARGET"])
 executables = [
     ("SecondBrainBar", str(swift), "EXECUTABLE"),

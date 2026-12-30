@@ -1,4 +1,4 @@
-"""Frozen CLI and the internal module launches used by the backend supervisor."""
+"""The bundled second-brain executable runs the CLI, API server and background workers."""
 
 import multiprocessing
 import runpy
@@ -16,7 +16,6 @@ MODULES = {
 if __name__ == "__main__":
     multiprocessing.freeze_support()
     if sys.argv[1:2] == ["-m"]:
-        # The frozen executable is not a general-purpose Python interpreter.
         if len(sys.argv) < 3 or sys.argv[2] not in MODULES:
             raise SystemExit("Unknown Second Brain process.")
         module = sys.argv[2]

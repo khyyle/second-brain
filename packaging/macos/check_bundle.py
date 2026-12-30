@@ -1,5 +1,3 @@
-"""Exercise a moved app through its public interfaces, offline, in a disposable home."""
-
 import argparse
 import asyncio
 import ctypes
@@ -29,11 +27,14 @@ from second_brain.macos_release import check_app_metadata
 
 
 def check_redistribution(app: Path) -> None:
-    """Catch missing notices and regressions in the macOS wheel's FFmpeg build."""
+    """Check the app's license notices, bundled source files and linked FFmpeg libraries."""
     resources = app / "Contents/Resources"
     licenses = resources / "licenses"
     for name in ("second-brain/LICENSE", "git/COPYING", "node.LICENSE"):
         assert (licenses / name).stat().st_size, name
+    sparkle = Path("gui/SecondBrainBar/.build/artifacts/secondbrainbar/Sparkle/LICENSE")
+    assert sparkle.stat().st_size
+    assert (licenses / "Sparkle.txt").read_bytes() == sparkle.read_bytes()
     supplements = Path(__file__).with_name("notices")
     for name in (
         "NODE-SUPPLEMENT.txt",
@@ -78,10 +79,21 @@ def check_redistribution(app: Path) -> None:
 
 
 def check_bundle(app: Path) -> None:
-    """Reject escaping links, build-machine dependencies and incompatible native code."""
+    """Inspect the relocated app's executables, library paths and minimum macOS versions."""
     info = check_app_metadata(Path.cwd(), app)
     assert info["CFBundleExecutable"] == "SecondBrainBar" and info["LSUIElement"]
-    assert os.access(app / "Contents/MacOS/SecondBrainBar", os.X_OK)
+    gui = app / "Contents/MacOS/SecondBrainBar"
+    assert os.access(gui, os.X_OK)
+    assert b"@rpath/Sparkle.framework/" in subprocess.check_output(["otool", "-L", gui])
+    sparkle = app / "Contents/Frameworks/Sparkle.framework/Versions/Current"
+    for name in (
+        "Sparkle",
+        "Autoupdate",
+        "Updater.app/Contents/MacOS/Updater",
+        "XPCServices/Installer.xpc/Contents/MacOS/Installer",
+        "XPCServices/Downloader.xpc/Contents/MacOS/Downloader",
+    ):
+        assert (sparkle / name).is_file() and os.access(sparkle / name, os.X_OK), name
     major, minor = map(int, info["LSMinimumSystemVersion"].split("."))
     # Mach-O encodes the deployment target as 16 bits for major, 8 each for minor/patch.
     target = (major << 16) | (minor << 8)
@@ -106,7 +118,7 @@ def check_bundle(app: Path) -> None:
 
 
 async def check_mcp(home: Path, cli: Path, env: dict[str, str]) -> None:
-    """Run the actual command written to the temporary desktop client's config."""
+    """Launch the MCP server from Cursor's generated configuration and list wiki domains."""
     config = json.loads((home / ".cursor/mcp.json").read_text())
     entry = config["mcpServers"]["second-brain"]
     assert entry["command"] == str(cli), entry
@@ -119,7 +131,7 @@ async def check_mcp(home: Path, cli: Path, env: dict[str, str]) -> None:
 
 
 def check_history(client: httpx.Client, vault: Path) -> None:
-    """Exercise the app's private Git, not a test-side Git installation."""
+    """Rename a wiki domain twice and undo the second rename with the app's bundled Git."""
     page = vault / "wiki/concepts/notebook.md"
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text("---\ntitle: Notebook\ntype: concept\ndomains: [math]\n---\n\nA note.\n")
@@ -132,7 +144,7 @@ def check_history(client: httpx.Client, vault: Path) -> None:
 
 
 def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
-    """Import a note, optionally adding real layout and image-only PDF work."""
+    """Import a note and run the optional PDF checks when --models is set."""
     note = home / "Example.md"
     note.write_text("# Example\nA standalone note.\n")
     paths = [str(note)]
@@ -175,7 +187,7 @@ def check_imports(client: httpx.Client, home: Path, models: bool) -> None:
 
 
 def exercise(app: Path, home: Path, models: bool) -> None:
-    """Launch the same server command as Swift, then verify clean shutdown."""
+    """Start the bundled backend in a temporary vault and exercise its API, CLI and MCP server."""
     cli = app / "Contents/MacOS/second-brain"
     vault = home / "Test Vault"
     (home / "Applications/Cursor.app").mkdir(parents=True)
@@ -236,8 +248,7 @@ def exercise(app: Path, home: Path, models: bool) -> None:
         try:
             server.wait(timeout=25)
         finally:
-            # This process group belongs only to the relocated backend. Clean up
-            # leaks even on failure, but don't count a forced shutdown as a pass.
+            # Any workers left in the backend's process group need cleanup and fail the test.
             try:
                 os.killpg(server.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -250,7 +261,9 @@ def exercise(app: Path, home: Path, models: bool) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Copy the macOS app to a temporary home and test it offline."
+    )
     parser.add_argument(
         "--models",
         action="store_true",

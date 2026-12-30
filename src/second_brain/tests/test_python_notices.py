@@ -1,5 +1,3 @@
-"""Exercise the Mac notice generator with real, minimal installed wheel records."""
-
 import sysconfig
 from pathlib import Path
 from runpy import run_path

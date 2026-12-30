@@ -1,5 +1,3 @@
-"""Pair the verified macOS bundle with its reviewed third-party sources, not the build tree."""
-
 import gzip
 import io
 import os
@@ -16,14 +14,14 @@ APP = Path("dist/Second Brain.app")
 
 
 def _check_binaries(contents: Path) -> None:
-    """Match file-backed Mach-O sections; packaging rewrites load paths and signatures."""
+    """Compare bundled binaries with the fingerprints recorded during source review."""
+    # Packaging changes library paths and signatures, so we hash the code and data sections.
     from macholib.mach_o import LC_SEGMENT_64
     from macholib.MachO import MachO
 
     for line in (SOURCES / "sections.sha256").read_text().splitlines():
         expected, name = line.split()
         path = contents / name
-        # All reviewed binaries are thin arm64 images, with offsets relative to byte zero.
         (header,) = MachO(str(path)).headers
         data = path.read_bytes()
         digest = sha256()
@@ -38,7 +36,7 @@ def _check_binaries(contents: Path) -> None:
 
 
 def _zig_runtime(data: bytes) -> dict[str, bytes]:
-    """Keep the runtime sources and license, not the compiler's cross-platform SDK headers."""
+    """Extract the Zig runtime source and license for the bundled Git executable."""
     files = {}
     with tarfile.open(fileobj=io.BytesIO(data), mode="r|xz") as archive:
         for entry in archive:
@@ -70,10 +68,12 @@ def _collect() -> dict[str, bytes]:
         "pyproject.toml",
         "uv.lock",
         "packaging/macos/build.sh",
-        "packaging/macos/publish.sh",
+        "packaging/macos/build_icon.sh",
+        "packaging/macos/install_bundle.sh",
         "packaging/macos/second-brain.spec",
         "packaging/macos/python_notices.py",
-        "packaging/macos/dmg.py",
+        "packaging/macos/sparkle_release.py",
+        "gui/SecondBrainBar/Package.swift",
     ):
         files[f"second-brain/{name}"] = Path(name).read_bytes()
     for name in ("git/COPYING", "native/Git.txt", "native/Rust.txt", "native/Components.txt"):
@@ -98,7 +98,7 @@ def _collect() -> dict[str, bytes]:
 
 
 def _write_archive(directory: Path, name: str, files: dict[str, bytes]) -> Path:
-    """Publish only a complete, verified archive with stable paths, order and timestamps."""
+    """Write a reproducible source tarball and read it back to verify every file."""
     output = directory / f"{name}.tar.gz"
     checksums = "".join(f"{sha256(files[p]).hexdigest()}  {p}\n" for p in sorted(files))
     files = {**files, "SHA256SUMS": checksums.encode()}
